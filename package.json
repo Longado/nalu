@@ -1,0 +1,27 @@
+{
+  "name": "nalu",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Nalu: a shared space for you, a friend, and each of your own AIs.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --no-warnings room/server.ts serve",
+    "demo": "node --no-warnings scripts/room/preview.ts",
+    "test": "node --no-warnings --test \"tests/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "preview": "npm run demo"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.31.0",
+    "zod": "^4.6.2",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  },
+  "license": "MIT",
+  "repository": "github:Longado/nalu"
+}

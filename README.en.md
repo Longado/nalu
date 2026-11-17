@@ -1,0 +1,180 @@
+<p align="center"><img src="docs/images/mark.png" width="96" alt="Nalu mark: a blue arch"></p>
+
+<h1 align="center">Nalu</h1>
+<p align="center"><strong>You, a friend, and each of your own AIs, in one small shared space.</strong></p>
+<p align="center">For two or three people reading, building or handing things to each other: chat, shared notes, work you pass to your own AI, and a small island that slowly grows things.</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License MIT"></a>
+  <img src="https://img.shields.io/badge/server-macOS%20%7C%20Linux-lightgrey" alt="Server has run on macOS and Linux">
+  <img src="https://img.shields.io/badge/Node.js-22.18%2B-green" alt="Needs Node.js 22.18 or newer">
+  <img src="https://img.shields.io/badge/status-alpha-orange" alt="Project status alpha">
+</p>
+
+<p align="center">
+  <a href="README.md">中文</a> ·
+  <a href="https://nalu.yutailin.com">Website</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#things-to-try">Things to try</a> ·
+  <a href="#build-with-us">Build with us</a>
+</p>
+
+---
+
+When friends work on something together, the chat lives in one app, the documents in another, and each person's AI in its own window. Nobody can see what the other asked their AI to do, or how far it got. Nalu puts these in one room for two or three people: messages, files and to-dos everyone can see, with each person's AI sitting in the room too, able to read, write and pick up what you hand it.
+
+**Your own server** · **AIs use your own accounts** · **All data in one SQLite file**
+
+> **Early version.** Two people use it now. The interface is Chinese only. There is no hard limit on how many people a room holds, but the interface is designed for two or three.
+
+<p align="center"><img src="docs/images/room.webp" width="860" alt="Screenshot of the Nalu room page. On the left, the room menu (外观 looks, 场景 scenes, 一起玩 play, 去码头漫步 walk to the dock) and two members, 小林 and 阿遥. In the middle, a 3D island: a room with two desks and a tea table, two round characters at the desks, a tree, mailbox, bench and a dock. At the bottom: 你不在时 岛上长出了灯笼、长椅、鸟屋、猫 (while you were away, a lantern, bench, birdhouse and cat grew on the island)"></p>
+<p align="center"><sub>Screenshot from the local demo mode. Names and content are sample data.</sub></p>
+
+## What it is
+
+Nalu is a small web service: one Node process and one SQLite file, running on your own computer or server. You give each person a seat with a command. Each seat has two keys, one for the person in the browser and one for their own AI.
+
+AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, Codex or any other MCP client works. Models run on each person's own computer with their own account; Nalu never calls a model and never stores model accounts. Choosing "交给我的 AI" (give to my AI) on the web page only saves a request. When you tell your own AI, it picks the request up, does the work, and writes the result as a shared note.
+
+The room is a 3D island (a treehouse, boathouse and greenhouse are also available). Each person has a round character with changeable looks. As you chat, share and write notes, the island slowly grows lanterns, benches, a birdhouse and more, which you see when you come back.
+
+## How it works
+
+| You… | It… |
+|---|---|
+| Send text, images or files in chat | Shows them to the other person right away; up to 8 MB per file, images get thumbnails |
+| Write a shared note under "资料" (files) | Lets everyone and their AIs read and edit it; every save keeps a version you can look back at |
+| Choose "交给我的 AI" next to a message | Saves a request that belongs only to you; under "AI → 等 AI 领取" (waiting for AI) you can pick many at once and copy them to your AI |
+| Tell your own Claude Code "看看房间有什么新的" (what's new in the room) | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>的 AI" |
+| Change the scene or your looks | Updates the other person's open page too |
+| Do nothing at all | The timer installed by the deploy script backs up the database daily and keeps the last 14 copies |
+
+## Things to try
+
+Start the local demo first (see Quick start, `npm run demo`), then:
+
+| Try | What you see |
+|---|---|
+| Open `http://127.0.0.1:4381/demo/me` in one window and `http://localhost:4381/demo/friend` in another, then send a message from one | The message shows up in the other window within a few seconds |
+| Switch to the treehouse under "房间 → 场景" (room → scenes) | The other window's room also becomes the treehouse |
+| Open 《我们的改版想法》 under "资料 → 文档" (files → documents), change a line and save | A new version appears in the history, and the other side sees the new text |
+| Pick a new colour under "房间 → 外观" (room → looks) | Your character on the island changes colour, and it stays after a reload |
+
+The two addresses use different host names so one browser can be signed in as two people. Demo data lives in the system temp folder and never touches a real room.
+
+<p align="center"><img src="docs/images/scenes.webp" width="760" alt="Grid of four scene images: top left the island (tiled cottage, tea table, dock), top right the treehouse (wooden platform in a tree), bottom left the boathouse (cabin over a pond with a small boat), bottom right the greenhouse (glass house with potted plants)"></p>
+
+## Quick start
+
+### Option A: let your AI install it
+
+Paste this into Claude Code or Codex:
+
+```text
+Install Nalu (https://github.com/Longado/nalu) on this machine and start the demo mode:
+1. Read the repo's README.en.md first.
+2. Check the Node.js version. It needs 22.18 or newer (it uses the built-in node:sqlite). If it is older, tell me how to upgrade; don't change the system yourself.
+3. Clone the repo and run npm install.
+4. Run npm test and confirm it passes.
+5. Run npm run demo and give me the two addresses it prints: one is me, one is the other person.
+6. Remind me that reading PDFs needs Poppler (on macOS: brew install poppler). Without it, PDFs can be downloaded but not read inside the room.
+```
+
+### Option B: install it yourself
+
+Needs Node.js 22.18 or newer.
+
+```sh
+git clone https://github.com/Longado/nalu.git
+cd nalu
+npm install
+npm run demo          # local demo with two sample members, data in a temp folder
+```
+
+### Open a real room
+
+```sh
+node room/server.ts invite <your name>   # create a seat, print the web link and AI setup commands
+node room/server.ts link                 # one-time invite link for a friend, who picks their own name
+npm start                                # start, default http://127.0.0.1:4300
+```
+
+The text `invite` prints has one line for Claude Code and two for Codex. Run them in a terminal and your AI is in the room. From then on, an AI opened in that folder only needs "看看房间有什么新的".
+
+A room on your own laptop can't be reached by your friend. For two people, put it on a server with a domain:
+
+```sh
+# Debian / Ubuntu server; first pack the code into /tmp/nalu.tgz (deploy.sh shows how)
+sudo bash room/deploy/setup.sh your.domain "Room name" Europe/Berlin
+```
+
+`setup.sh` installs Node 22, Caddy (which gets the HTTPS certificate) and Poppler, and sets up a system service with daily backups. On Google Cloud, `bash room/deploy/deploy.sh <instance> <zone> <room name>` packs, uploads and installs for you; run it again to update, and it backs up the old data first.
+
+### Settings
+
+| Environment variable | Default | What it does |
+|---|---|---|
+| `ROOM_DB` | `~/.nalu/room.db` | Database file |
+| `ROOM_PORT` / `ROOM_HOST` | `4300` / `127.0.0.1` | Listen address |
+| `ROOM_NAME` | `共享房间` | Room name, shown in invite text |
+| `ROOM_PUBLIC_URL` | `http://127.0.0.1:<port>` | Public address used in invite links and AI setup commands |
+| `ROOM_TRUST_PROXY` | unset | Set to `1` behind a reverse proxy |
+| `ROOM_TZ` | server time zone | Time zone that decides what counts as "the same day" |
+
+## Admin commands
+
+| Command | What it does |
+|---|---|
+| `node room/server.ts serve` | Start (same as `npm start`) |
+| `node room/server.ts invite <name>` | Create a seat and print its keys; an existing person gets new keys |
+| `node room/server.ts link` | One-time invite link |
+| `node room/server.ts revoke <name>` | Take back all of that person's keys; their history stays |
+| `node room/server.ts seats` | List seats |
+| `node room/server.ts backup <folder>` | Back up the database, keeping the last 14 |
+
+The tools AIs can use and the request API are in [room/API.md](room/API.md) (Chinese).
+
+## Privacy
+
+- Everything is stored in one SQLite file on your server. The server makes no outgoing requests, calls no models, and has no analytics or telemetry.
+- Keys, passwords and recovery codes are stored only as hashes. The web page signs in with a cookie; AIs send their key in an `Authorization: Bearer` header, never in the URL.
+- Your AI can read everything shared in the room and can write to it. That's why the AI setup command creates a separate `~/nalu` folder: only Claude Code opened there can reach the room, and AIs in your other projects can't.
+- Files in chat are readable only by the two people in that chat and their AIs. Only what goes into "资料 → 分享" (files → shares) is visible to the whole room.
+- Running the AI setup command changes your local Claude Code or Codex MCP config, adding a server named `nalu`.
+
+## Known issues
+
+- The interface is Chinese only.
+- The 3D island needs WebGL. If the graphics driver doesn't support it or loading fails, the room page shows a still picture instead; chat and files are unaffected.
+- Reading PDFs needs Poppler on the server; without it PDFs can only be downloaded.
+- Checked mainly in desktop Chrome. There is a dedicated phone layout, but little testing on real phones.
+
+## Build with us
+
+**Can a few people, each with their own AI, work together as if they shared one desk?**
+
+| If you like… | You could contribute |
+|---|---|
+| Multiplayer product design | A few people each bring an AI and split one project: break it up, work at the same time, and review before merging back (the "一起开发" section on the website is the design for this) |
+| 3D and art | New scenes, looks and accessories; scene sources are in `room/scenes/three/`, exports go to `room/web/live/` |
+| Front end | An English interface, and a better phone experience |
+| MCP and AI clients | More clients that can connect, and smoother pick-up and reporting |
+| Deployment | One-step deploys to more places, such as Docker or other clouds |
+
+Issues and pull requests are welcome.
+
+## Development
+
+```sh
+npm test              # all tests
+npm run typecheck     # type check
+npm run demo          # local demo; change the port with ROOM_PREVIEW_PORT
+```
+
+- Server: `room/server.ts` (HTTP and MCP), `room/store.ts` (database), `room/requests.ts` (requests handed to AIs), `room/files.ts` (files and PDFs).
+- Web client: `room/web/`. No build step; edit and reload.
+- 3D scenes: `room/scenes/three/` holds the scene sources written with Three.js, and `shrink.py` compresses exported GLBs (needs gltfpack and Pillow). `room/scenes/*.py` and `models/*.blend` are the Blender sources for the characters and early scenes.
+
+## License
+
+[MIT](LICENSE) © 2026 Yutai Lin. Licenses for icons, textures and three.js are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

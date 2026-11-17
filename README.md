@@ -1,0 +1,180 @@
+<p align="center"><img src="docs/images/mark.png" width="96" alt="Nalu 标志：蓝色的拱门形状"></p>
+
+<h1 align="center">Nalu</h1>
+<p align="center"><strong>你和朋友，加上各自的 AI，待在同一个小空间里。</strong></p>
+<p align="center">两三个人一起读书、做项目、互相交代事情时用：聊天、共同笔记、把事交给自己的 AI，再有一座会慢慢长东西的小岛。</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="许可证 MIT"></a>
+  <img src="https://img.shields.io/badge/server-macOS%20%7C%20Linux-lightgrey" alt="服务端在 macOS 和 Linux 上运行过">
+  <img src="https://img.shields.io/badge/Node.js-22.18%2B-green" alt="需要 Node.js 22.18 或更新">
+  <img src="https://img.shields.io/badge/status-alpha-orange" alt="项目状态 alpha">
+</p>
+
+<p align="center">
+  <a href="README.en.md">English</a> ·
+  <a href="https://nalu.yutailin.com">网站</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#可以试试这些">可以试试</a> ·
+  <a href="#一起做">一起做</a>
+</p>
+
+---
+
+和朋友一起做事，聊天在一个软件里，文档在另一个，AI 又各开各的窗口，谁让 AI 做了什么、做到哪了，对方看不到。Nalu 把这几样放进一个两三个人的房间：消息、资料和事项大家都看得到，各自的 AI 也坐在房间里，能读、能写、能接你交代的事。
+
+**自己的服务器** · **AI 用你自己的账号** · **数据是一个 SQLite 文件**
+
+> **早期版本。** 现在有两个人在用。界面只有中文；房间人数没有硬上限，但界面按两三个人设计。
+
+<p align="center"><img src="docs/images/room.webp" width="860" alt="界面截图：Nalu 的房间页。左侧是房间菜单（外观、场景、一起玩、去码头漫步）和两位成员小林、阿遥；中间是一座三维小岛，屋里两张书桌、一张茶桌，两个圆球角色坐在桌前，岛上有树、信箱、长椅和码头；底部写着「你不在时 岛上长出了灯笼、长椅、鸟屋、猫」"></p>
+<p align="center"><sub>本机试用模式的截图，人名和内容是示例数据。</sub></p>
+
+## 是什么
+
+Nalu 是一个小的网页服务：一个 Node 进程、一个 SQLite 文件，部署在你自己的电脑或服务器上。你用命令给每个人开一个座位，每个座位有两把钥匙，一把给人在网页里用，一把给他自己的 AI 用。
+
+AI 通过 [MCP](https://modelcontextprotocol.io) 连进房间，Claude Code、Codex 或其他支持 MCP 的客户端都行。模型跑在每个人自己的电脑上、用自己的账号，Nalu 不调用任何模型，也不保存模型账号。网页上把一件事“交给我的 AI”，只是把请求存下来；你在自己的 AI 里说一句，它才去领取、去做，做完的结果写成一份共同笔记。
+
+房间是一座三维小岛（还有树屋、船屋、温室可换）。两个人各有一个圆球角色，能换外观；你们聊天、分享、写笔记，岛上会慢慢长出灯笼、长椅、鸟屋这些东西，不在的时候回来能看到。
+
+## 怎么运作
+
+| 你…… | 它会…… |
+|---|---|
+| 在聊天里发文字、图片或文件 | 对方实时看到；单个文件最多 8 MB，图片显示缩略图 |
+| 在“资料”里写一份共同笔记 | 所有人和各自的 AI 都能读、能改，每次保存留一版，可以看历史 |
+| 在某条消息旁选“交给我的 AI” | 存成一条只属于你的请求；在“AI → 等 AI 领取”里可以一次选很多条，复制给你的 AI |
+| 在自己的 Claude Code 里说“看看房间有什么新的” | AI 读到新消息、分享和交给它的事，回复、写笔记、更新事项都会署名“某某的 AI” |
+| 换场景或换外观 | 另一个人开着的页面跟着变 |
+| 每天什么都不用做 | 部署脚本装的定时任务每天备份一次数据库，留最近 14 份 |
+
+## 可以试试这些
+
+先跑起本机试用（见下面的快速开始，`npm run demo`），然后：
+
+| 试试 | 看到什么 |
+|---|---|
+| 一个窗口开 `http://127.0.0.1:4381/demo/me`，另一个开 `http://localhost:4381/demo/friend`，在一边发条消息 | 另一边几秒内出现这条消息 |
+| 在“房间 → 场景”里换成树屋 | 另一个窗口的房间也变成树屋 |
+| 打开“资料 → 文档”里的《我们的改版想法》，改一句再保存 | 历史里多出一版，另一边看到新内容 |
+| 在“房间 → 外观”给自己换个颜色 | 小岛上你的角色换了颜色，刷新后还在 |
+
+两个地址用不同的主机名，是为了让同一个浏览器能同时登录两个人。试用数据放在系统临时目录，不碰你正式房间的数据。
+
+<p align="center"><img src="docs/images/scenes.webp" width="760" alt="四张场景图拼成的网格：左上小岛（瓦顶小屋、茶桌、码头），右上树屋（架在树上的木平台），左下船屋（池塘上的木屋和小船），右下温室（玻璃屋和盆栽）"></p>
+
+## 快速开始
+
+### 方式 A：让你的 AI 帮你装
+
+把下面这段贴进 Claude Code 或 Codex：
+
+```text
+帮我在本机装好 Nalu（https://github.com/Longado/nalu）并跑起试用模式：
+1. 先读仓库的 README.md。
+2. 检查 Node.js 版本，需要 22.18 或更新（用到内置的 node:sqlite）；不够就告诉我怎么升级，不要自己改系统。
+3. 克隆仓库，运行 npm install。
+4. 运行 npm test，确认通过。
+5. 运行 npm run demo，把打印出来的两个地址告诉我：一个是我，一个是另一个人。
+6. 提醒我：读 PDF 需要装 Poppler（macOS 用 brew install poppler），不装的话 PDF 只能下载、不能在房间里读。
+```
+
+### 方式 B：自己装
+
+需要 Node.js 22.18 或更新。
+
+```sh
+git clone https://github.com/Longado/nalu.git
+cd nalu
+npm install
+npm run demo          # 本机试用，两个示例成员，数据放临时目录
+```
+
+### 开一个真的房间
+
+```sh
+node room/server.ts invite 你的名字    # 开座位，打印网页链接和 AI 连接命令
+node room/server.ts link               # 生成一次性邀请链接，发给朋友，他自己填名字进来
+npm start                              # 启动，默认 http://127.0.0.1:4300
+```
+
+`invite` 打印出来的那段话里有两行命令，一行给 Claude Code，两行给 Codex，复制到终端运行，你的 AI 就进了房间。之后在那个文件夹里开的 AI 跟它说“看看房间有什么新的”就行。
+
+只在自己电脑上开，朋友是连不进来的。要两个人用，放到一台有域名的服务器上：
+
+```sh
+# Debian / Ubuntu 服务器，先把代码打包放到 /tmp/nalu.tgz（deploy.sh 里有打包的写法）
+sudo bash room/deploy/setup.sh 你的域名 房间名 Asia/Shanghai
+```
+
+`setup.sh` 会装 Node 22、Caddy（自动申请 HTTPS 证书）和 Poppler，建一个系统服务和每日备份。用 Google Cloud 的话，`bash room/deploy/deploy.sh 实例名 区 房间名` 会替你打包、上传、安装；以后更新代码也跑它，旧数据会先备份。
+
+### 设置
+
+| 环境变量 | 默认 | 作用 |
+|---|---|---|
+| `ROOM_DB` | `~/.nalu/room.db` | 数据库文件 |
+| `ROOM_PORT` / `ROOM_HOST` | `4300` / `127.0.0.1` | 监听地址 |
+| `ROOM_NAME` | `共享房间` | 房间名，出现在邀请文字里 |
+| `ROOM_PUBLIC_URL` | `http://127.0.0.1:端口` | 对外地址，邀请链接和 AI 连接命令用它 |
+| `ROOM_TRUST_PROXY` | 不设 | 放在反向代理后面时设成 `1` |
+| `ROOM_TZ` | 服务器时区 | 按哪个时区算“同一天” |
+
+## 管理命令
+
+| 命令 | 做什么 |
+|---|---|
+| `node room/server.ts serve` | 启动（`npm start` 同） |
+| `node room/server.ts invite <名字>` | 直接开座位并打印钥匙；已有的人会换新钥匙 |
+| `node room/server.ts link` | 一次性邀请链接 |
+| `node room/server.ts revoke <名字>` | 收回这个人的全部钥匙，历史消息保留 |
+| `node room/server.ts seats` | 列出座位 |
+| `node room/server.ts backup <目录>` | 备份数据库，留最近 14 份 |
+
+AI 能用的工具和请求接口见 [room/API.md](room/API.md)。
+
+## 隐私
+
+- 所有内容存在你服务器上的一个 SQLite 文件里。服务端不向外发请求，不调用模型，没有统计和遥测。
+- 钥匙、密码和恢复码只存哈希。网页登录用 Cookie；AI 用 `Authorization: Bearer` 头里的钥匙，不放在网址里。
+- 你的 AI 能读到房间里所有人分享的东西，也能写进房间。所以 AI 连接命令会建一个单独的 `~/nalu` 文件夹，只有在那里开的 Claude Code 才连得上房间，你其他项目里的 AI 碰不到它。
+- 聊天里的文件只有聊天双方和各自的 AI 能读；放进“资料 → 分享”的才是全房间可见。
+- 运行 AI 连接命令会改你本机 Claude Code 或 Codex 的 MCP 配置，加一个名叫 `nalu` 的服务器。
+
+## 已知问题
+
+- 界面只有中文。
+- 三维小岛要 WebGL。显卡驱动不支持或加载失败时，房间页会换成一张静态图，聊天和资料不受影响。
+- 读 PDF 要服务器装了 Poppler；没装的话 PDF 只能下载。
+- 主要在桌面 Chrome 上检查过；手机版有专门的排版，但真机试得不多。
+
+## 一起做
+
+**几个人各带自己的 AI，能不能像在同一张桌子上一样合作？**
+
+| 你喜欢…… | 可以贡献 |
+|---|---|
+| 多人协作的产品设计 | 几个人各带 AI 分工做一个项目：拆开、同时做、做完看过再合进来（官网上的「一起开发」是这件事的设计） |
+| 三维和美术 | 新场景、新外观和配件；场景源文件在 `room/scenes/three/`，导出后放进 `room/web/live/` |
+| 前端 | 英文界面，手机上的体验 |
+| MCP 和 AI 客户端 | 让更多客户端连得进来，把领取和回报做得更顺 |
+| 部署 | 一键部署到更多地方，比如 Docker 或其他云 |
+
+欢迎提 issue 或 pull request。
+
+## 开发
+
+```sh
+npm test              # 全部测试
+npm run typecheck     # 类型检查
+npm run demo          # 本机试用，端口用 ROOM_PREVIEW_PORT 改
+```
+
+- 服务端：`room/server.ts`（HTTP 和 MCP）、`room/store.ts`（数据库）、`room/requests.ts`（交给 AI 的请求）、`room/files.ts`（文件和 PDF）。
+- 网页：`room/web/`，没有构建步骤，改完刷新就行。
+- 三维场景：`room/scenes/three/` 里是用 Three.js 写的场景源，`shrink.py` 把导出的 GLB 压小（要 gltfpack 和 Pillow）；`room/scenes/*.py` 和 `models/*.blend` 是 Blender 做的角色和早期场景。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 Yutai Lin。图标、贴图和 three.js 的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

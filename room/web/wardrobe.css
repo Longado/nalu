@@ -1,0 +1,16 @@
+.wardrobe-options h3{font-size:12px;font-weight:500;margin:14px 0 6px}
+.wardrobe-options .model-options,.wardrobe-options .wear-options,.wardrobe-options .skin-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.wardrobe-options .skin-options{grid-template-columns:repeat(4,minmax(0,1fr))}
+.wardrobe-options .skin-option{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;padding:7px 4px;min-height:44px;border:1px solid var(--rule,#6b6b70);border-radius:8px;background:var(--surface,#29303b);color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.wardrobe-options .skin-option[aria-pressed=true]{border-color:var(--pri,#deb992);outline:1px solid var(--pri,#deb992)}
+.wardrobe-options .skin-option:focus-visible{outline:2px solid var(--pri,#deb992);outline-offset:2px}
+.wardrobe-options .skin-option:disabled{opacity:.6;cursor:wait}
+.wardrobe-options .look-thumb{position:relative;width:48px;height:44px;display:block}
+.wardrobe-options .look-thumb img{display:block;width:100%;height:100%;object-fit:contain}
+.wardrobe-options .companion-sprite{position:absolute;inset:0;display:block;background-repeat:no-repeat}
+.wardrobe-options .companion-0{background-image:url('/companions/day-0.webp')}
+.wardrobe-options .companion-1{background-image:url('/companions/day-1.webp')}
+.wardrobe-options .skin-swatch{width:34px;height:24px;position:relative;display:block}
+.wardrobe-options .skin-swatch::before,.wardrobe-options .skin-swatch::after{content:'';position:absolute;width:23px;height:23px;border-radius:50%;background:var(--light);border:1px solid var(--rule,#6b6b70)}
+.wardrobe-options .skin-swatch::after{right:0;background:var(--dark)}
+.wardrobe-note{font-size:12px;line-height:1.6;color:var(--ink-2,#c7c3bb);margin:12px 0}
