@@ -2212,3 +2212,53 @@ async function start() {
 start();
 // Keep the manual-copy section open across repaints once someone opens it.
 document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-requests')) state.manualOpen = e.target.open; }, true);
+
+// ---------- 登录、邀请页背后的像素海 ----------
+// 一格一格的小方块按几道正弦波起伏，近大远小排到地平线；只在没进房间的页面（.welcome）出现。
+// 减少动态时画一帧静止的海。
+(() => {
+  const canvas = document.createElement('canvas');
+  canvas.className = 'pixel-sea'; canvas.setAttribute('aria-hidden', 'true'); canvas.hidden = true;
+  document.body.prepend(canvas);
+  const ctx = canvas.getContext('2d');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let running = false, w = 0, h = 0, dpr = 1;
+  const resize = () => {
+    dpr = Math.min(devicePixelRatio || 1, 2); w = innerWidth; h = innerHeight;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  };
+  const draw = (t) => {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const horizon = h * 0.42, rows = 46, s = t / 1000;
+    for (let i = 0; i < rows; i++) {
+      const d = i / (rows - 1);                 // 0 at the horizon, 1 at the bottom edge
+      const near = 0.25 + 0.75 * d * d;          // perspective scale
+      const y0 = horizon + (h - horizon) * Math.pow(d, 1.7);
+      const step = 7 + 22 * near, size = Math.max(1.5, 5.5 * near);
+      const z = (1 - d) * 40;                    // depth used to move waves toward the viewer
+      for (let x = -step + ((s * 6 * near) % step); x < w + step; x += step) {
+        const wave = Math.sin(x * 0.010 / near + s * 0.9 - z * 0.35)
+          + 0.6 * Math.sin((x * 0.6 / near + z * 9) * 0.012 - s * 1.3)
+          + 0.35 * Math.sin(z * 0.8 + s * 0.6);
+        const lift = wave * 9 * near;
+        const a = (0.10 + 0.32 * near) * (0.55 + 0.45 * (wave + 2) / 4);
+        ctx.fillStyle = `rgba(26,108,240,${a.toFixed(3)})`;
+        ctx.fillRect(Math.round(x), Math.round(y0 - lift), Math.round(size), Math.round(size));
+      }
+    }
+  };
+  const loop = (t) => { if (!running) return; draw(t); requestAnimationFrame(loop); };
+  const sync = () => {
+    const show = !!document.querySelector('#app .welcome, .welcome');
+    if (show === !canvas.hidden && (running || still.matches || !show)) return;
+    canvas.hidden = !show;
+    if (!show) { running = false; return; }
+    resize();
+    if (still.matches) { running = false; draw(4000); }
+    else if (!running) { running = true; requestAnimationFrame(loop); }
+  };
+  addEventListener('resize', () => { if (!canvas.hidden) { resize(); if (still.matches) draw(4000); } });
+  new MutationObserver(sync).observe(document.body, { childList: true, subtree: true });
+  sync();
+})();

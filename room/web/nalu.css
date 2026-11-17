@@ -350,3 +350,8 @@ input:focus,textarea:focus{border-color:var(--pri)}
 h1.nalu-word{margin:0;line-height:0}
 .auth-brand>h1.nalu-word{margin-top:18px}
 h1.nalu-word img{display:block;height:auto}
+
+/* Pixel sea behind login and invite pages */
+.pixel-sea{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.pixel-sea[hidden]{display:none}
+.welcome{position:relative;z-index:1}
