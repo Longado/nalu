@@ -2230,7 +2230,7 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-req
   const draw = (t) => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const horizon = h * 0.42, rows = 46, s = t / 1000;
+    const horizon = h * (w < 760 ? 0.3 : 0.42), rows = 46, s = t / 1000;
     for (let i = 0; i < rows; i++) {
       const d = i / (rows - 1);                 // 0 at the horizon, 1 at the bottom edge
       const near = 0.25 + 0.75 * d * d;          // perspective scale
