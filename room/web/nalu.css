@@ -345,3 +345,7 @@ input:focus,textarea:focus{border-color:var(--pri)}
 .my-ais li:last-child{border-bottom:0}
 .my-ais li>span{display:flex;flex-direction:column;gap:2px}
 .my-ais small{color:var(--muted,#6b7280);font-size:12px}
+
+/* Pixel wordmark from the website in place of the text "nalu" */
+h1.nalu-word{margin:0;line-height:0}
+h1.nalu-word img{display:block;height:auto}

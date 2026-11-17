@@ -269,7 +269,7 @@ function growCard() {
 
 function headHtml() {
   const people = d().people.map(o => `<li>${esc(ownerName(o))}${o === d().me.owner ? '（你）' : ''}${presence(o)}</li>`).join('');
-  return `<header class="head"><div class="im-heading"><div class="im-brand-lockup"><h1>nalu</h1></div><p class="im-brand-note">两座小岛，同一片水域</p></div><span class="im-owner">${esc(d().me.displayName || d().me.owner)}</span><ul class="people" aria-label="房间里的人">${people}</ul></header>`;
+  return `<header class="head"><div class="im-heading"><div class="im-brand-lockup"><h1 class="nalu-word"><img src="/icons/nalu-word.svg" alt="nalu" width="62" height="18"></h1></div><p class="im-brand-note">两座小岛，同一片水域</p></div><span class="im-owner">${esc(d().me.displayName || d().me.owner)}</span><ul class="people" aria-label="房间里的人">${people}</ul></header>`;
 }
 
 const SECTIONS = [['messages', '消息', 'message-circle'], ['ai', 'AI', 'bot'], ['materials', '资料', 'files'], ['room', '房间', 'island']];
@@ -1294,7 +1294,7 @@ function showLogin(mode = 'login') {
   const recover = mode === 'recover';
   app.classList.remove('in-room');
   app.removeAttribute('aria-busy');
-  app.innerHTML = `<div class="welcome auth-page"><div class="auth-brand">${brandMark()}<h1>nalu</h1><p>两座小岛，同一片水域</p></div><form class="compose" data-form="${recover ? 'recover' : 'login'}"><h2>${recover ? '找回原来的身份' : '回到房间'}</h2><label>登录名<input name="name" maxlength="20" required autocomplete="username" autofocus></label>${recover ? `<label>恢复码<input name="recoveryCode" required maxlength="100" autocomplete="off" spellcheck="false"></label>${newPasswordFields('新密码')}` : '<label>密码<input name="password" type="password" maxlength="128" required autocomplete="current-password"></label>'}<p class="err" role="alert" hidden></p><button class="btn pri" type="submit">${recover ? '重设密码' : '登录'}</button><button class="btn" type="button" data-auth-mode="${recover ? 'login' : 'recover'}">${recover ? '返回登录' : '忘记密码'}</button></form><p class="auth-note">${recover ? '使用设置密码时保存的恢复码。暂不支持短信或邮箱找回。' : '首次加入需要邀请链接。已经加入过，请用固定登录名登录；昵称只用于房间中的称呼。'}</p></div>`;
+  app.innerHTML = `<div class="welcome auth-page"><div class="auth-brand">${brandMark()}<h1 class="nalu-word"><img src="/icons/nalu-word.svg" alt="nalu" width="96" height="28"></h1><p>两座小岛，同一片水域</p></div><form class="compose" data-form="${recover ? 'recover' : 'login'}"><h2>${recover ? '找回原来的身份' : '回到房间'}</h2><label>登录名<input name="name" maxlength="20" required autocomplete="username" autofocus></label>${recover ? `<label>恢复码<input name="recoveryCode" required maxlength="100" autocomplete="off" spellcheck="false"></label>${newPasswordFields('新密码')}` : '<label>密码<input name="password" type="password" maxlength="128" required autocomplete="current-password"></label>'}<p class="err" role="alert" hidden></p><button class="btn pri" type="submit">${recover ? '重设密码' : '登录'}</button><button class="btn" type="button" data-auth-mode="${recover ? 'login' : 'recover'}">${recover ? '返回登录' : '忘记密码'}</button></form><p class="auth-note">${recover ? '使用设置密码时保存的恢复码。暂不支持短信或邮箱找回。' : '首次加入需要邀请链接。已经加入过，请用固定登录名登录；昵称只用于房间中的称呼。'}</p></div>`;
 }
 
 function showAccount() {

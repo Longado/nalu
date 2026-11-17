@@ -73,7 +73,7 @@ const STATIC: Record<string, [string, string]> = {
   ...Object.fromEntries(['day-0', 'day-1', 'night-0', 'night-1'].map(name => [`/views/front/companions/${name}.webp`, [`room/web/views/front/companions/${name}.webp`, 'image/webp']])),
   ...Object.fromEntries(['day-0', 'day-1', 'night-0', 'night-1'].map(name => [`/companions/${name}.webp`, [`room/web/companions/${name}.webp`, 'image/webp']])),
   ...Object.fromEntries(['angle', 'front'].flatMap(view => ['day', 'night'].map(mode => { const name = `closed-${view}-${mode}`; return [`/companions/${name}.webp`, [`room/web/companions/${name}.webp`, 'image/webp']]; }))),
-  ...Object.fromEntries(['paperclip', 'arrow-up', 'message-circle', 'files', 'notebook-pen', 'list-checks', 'bot', 'x', 'info', 'chevron-left', 'user-round', 'ball', 'island', 'plus']
+  ...Object.fromEntries(['paperclip', 'arrow-up', 'message-circle', 'files', 'notebook-pen', 'list-checks', 'bot', 'x', 'info', 'chevron-left', 'user-round', 'ball', 'island', 'plus', 'nalu-word']
     .map(name => [`/icons/${name}.svg`, [`room/web/icons/${name}.svg`, 'image/svg+xml']])),
   ...Object.fromEntries(['bg-day', 'bg-night', ...['day', 'night'].flatMap((t) => [0, 1].map((k) => `body-${t}-${k}`)), ...Object.keys(GROW_NAME).flatMap((g) => [`grow-${g}-day`, `grow-${g}-night`])]
     .map((f) => [`/island/${f}.webp`, [`room/web/island/${f}.webp`, 'image/webp']])),
