@@ -256,3 +256,29 @@ test('无附件委托继续沿原attempt和领取权限，补充取消后不能�
   assert.equal(f.requests.cancelAck(f.ai, request.id, { ...current, operationId: randomUUID() }).status, 'cancelled');
   assert.equal(f.room.docs().length, 0);
 });
+
+test('提醒：对方发消息、本人AI提问/做完/失败时提醒发起人，本人自己的操作不提醒', t => {
+  const f = fixture(t), notices: { seatId: string; kind: string; title: string }[] = [];
+  f.room.notifier = (n) => notices.push(n);
+  f.room.whisper(f.peer.id, f.human.owner, '晚上吃什么');
+  assert.deepEqual(notices.at(-1), { seatId: f.human.id, kind: 'whisper', title: '朋友给你发了消息', body: '打开房间看看' });
+  const asked = f.create(), claim = f.claim(asked.id);
+  f.requests.ask(f.ai, asked.id, { ...claim, operationId: randomUUID(), question: '几条？' });
+  assert.equal(notices.at(-1)!.title, '你的 AI 在问你');
+  f.requests.input(f.human, asked.id, { expectedAttempt: 1, operationId: randomUUID(), answer: '三条' });
+  assert.equal(notices.length, 2, '本人回答不提醒');
+  f.requests.resume(f.ai, asked.id, { ...claim, operationId: randomUUID() });
+  f.requests.complete(f.ai, asked.id, { ...claim, ...f.result });
+  assert.deepEqual([notices.at(-1)!.seatId, notices.at(-1)!.title], [f.human.id, '你的 AI 做完了']);
+  const failing = f.requests.create(f.human, { ...f.input, clientRequestId: randomUUID() }), c2 = f.claim(failing.id);
+  f.requests.report(f.ai, failing.id, { ...c2, operationId: randomUUID(), kind: 'failed', message: '起不来', stage: 'client' });
+  assert.equal(notices.at(-1)!.title, '交给 AI 的事没做成');
+  assert.equal(notices.length, 4);
+});
+
+test('读委托资料时带上「记住的事」', t => {
+  const f = fixture(t), request = f.create();
+  assert.equal('memory' in f.requests.context(f.ai, request.id), false);
+  f.room.remember(f.peerAi.id, '周六下午三点在书店见');
+  assert.match(f.requests.context(f.ai, request.id).memory!, /周六下午三点在书店见/);
+});

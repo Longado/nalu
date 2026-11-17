@@ -154,6 +154,9 @@ AI页“全部载入”逐页读取本人的pending请求，可跨页勾选、�
 
 ## MCP 对应
 
+`read_request_context` 的结果多一个 `memory` 字段：房间「记住的事」最近约4000字，没有就不带。
+
+
 记忆：`search`（同 `GET /api/v1/search`）找以前的内容，`remember`（同 `POST /api/v1/memory`）把约定、偏好、决定记进「记住的事」。领取时 `claim_id` 可省略，房间生成后写在结果第一行；`report_request` 等的 `operation_id` 也可省略。
 
 沿用网页“连接我的AI”给出的MCP地址及个人AI钥匙，不必新增平台账号。Claude Code、Codex 及其他支持 MCP 的客户端都可用。
@@ -184,6 +187,12 @@ acknowledge_request_cancel {request_id, attempt, claim_id, operation_id}
 ## 在本地 Agent 中领取
 
 不想每次去 AI 那边说一句，可以装上房间提供的 `watch.mjs`：`curl -fsSL <房间地址>/watch.mjs -o ~/nalu/watch.mjs && node ~/nalu/watch.mjs install --room <房间地址> --token <AI钥匙> --agent claude|codex`。`install` 把设置存进 `~/nalu/watch.json`（只有本人可读），在 macOS 用 launchd、在 Linux 用 systemd --user 开机启动，记录写到 `~/nalu/watch.log`；`uninstall` 卸下并删掉本机设置。不装的话去掉 `install` 就是在当前终端里运行。它每 20 秒查一次待领取的请求，有新的就在 `~/nalu` 里启动 `claude -p`（只放行 nalu 工具和网页搜索、读取）或 `codex exec`（给 nalu 连接预先放行），一次一件，做完再看下一件。只有本人创建的请求会触发，它不处理悄悄话。
+
+watch 还会：看到主人已回答 AI 的提问（`needs_input` 且最后一条是 `input_reply`）就叫起 AI 用 `resume_request` 续做；AI 进程结束但请求仍是 `working` 时替它回报 `failed`（`stage: client`）；没领取就退出的下一轮重试，第三次仍不行就领取并回报失败；正在做的请求变成 `cancel_requested` 时 10 秒内停下进程并 `cancel-ack`。
+
+## 手机提醒
+
+`POST /api/account/notify {url}`（网页会话）保存本人的 ntfy 话题地址，空字符串关掉；保存时发一条测试提醒。之后房间在这些时候向该地址发 JSON 发布（`topic`、`title`、`message`、`click`）：别人给本人发悄悄话且本人一分钟内没开网页；本人的 AI 提问、完成（附结果摘要）、失败。
 
 已连接本人Nalu MCP的本地Agent可在独立任务内接收网页上“复制给我的 AI”复制出的指令：`get_request/read_request_context → claim_request → 执行 → complete_request`。需要联网检索时，使用客户端已有的搜索能力；Nalu的MCP提供请求与资料，不替客户端提供网页搜索工具。
 
