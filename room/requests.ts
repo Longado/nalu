@@ -69,6 +69,8 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 const defaultBatchTitle = (instruction: string, count: number) => `${Array.from(instruction.replace(/\s+/g, ' ').trim()).slice(0, 50).join('')}${count > 1 ? `等${count}项` : ''}`;
 
 /** Requests own execution eligibility; ordinary room tools retain their existing seat permissions. */
+const NOTICES: Partial<Record<RequestEventKind, string>> = { completed: '你的 AI 做完了', question: '你的 AI 在问你', failed: '交给 AI 的事没做成' };
+
 export class RequestStore {
   private room: Room;
   private now: () => Date;
@@ -125,7 +127,10 @@ export class RequestStore {
     const result = this.room.db.prepare(`UPDATE agent_requests SET ${keys.map(k => `${k}=?`).join(',')} WHERE id=? AND status=? AND attempt=? AND revision=? AND claim_id IS ?`)
       .run(...Object.values(update), row.id, row.status, row.attempt, row.revision, row.claim_id);
     if (result.changes !== 1) conflict('请求刚刚发生变化，请重新读取');
-    return this.out(actor, this.row(String(row.id))!);
+    const after = this.row(String(row.id))!;
+    const notice = NOTICES[kind];
+    if (notice && actor.kind === 'ai') this.room.notifier?.({ seatId: String(row.created_by), kind: 'request', title: notice, body: kind === 'completed' ? String(after.result_summary ?? row.instruction).slice(0, 120) : kind === 'question' ? '打开房间回答它' : `「${row.instruction}」`.slice(0, 120) });
+    return this.out(actor, after);
   }
   private replay(row: Row, operationId: string, payload: unknown) {
     const prior = this.events(row).find(e => e.attempt === Number(row.attempt) && e.operationId === operationId);
@@ -256,7 +261,10 @@ export class RequestStore {
     };
   }
   get(actor: Seat, id: string) { return this.out(actor, this.readable(actor, id)); }
-  context(actor: Seat, id: string) { return this.get(actor, id); }
+  context(actor: Seat, id: string): AgentRequest & { memory?: string } {
+    const request = this.get(actor, id), memory = this.room.memoryText();
+    return memory ? { ...request, memory } : request;
+  }
   claim(actor: Seat, id: string, input: ClaimInput) {
     const row = this.readable(actor, id);
     if (actor.kind !== 'ai' || actor.id !== row.target_ai_seat_id) throw new RequestError(403, 'FORBIDDEN', '只有指定AI能领取请求');

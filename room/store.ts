@@ -199,7 +199,12 @@ const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_d
 const DOC_SELECT = `SELECT d.id, d.created_at, v.n, v.title, v.seat_id, v.created_at AS updated_at FROM docs d
   JOIN doc_versions v ON v.doc_id = d.id AND v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = d.id)`;
 
+/** Something a person should hear about even when the room page isn't open. Sent by the server's notifier. */
+export interface Notice { seatId: string; kind: 'whisper' | 'request'; title: string; body: string }
+
 export class Room {
+  /** Set by the server; stays null in tests and the CLI. */
+  notifier: ((notice: Notice) => void) | null = null;
   readonly db: DatabaseSync;
   private now: () => Date;
   /** now 可以换掉，测试里用来控制时间。 */
@@ -212,6 +217,7 @@ export class Room {
     this.migrateOptionalRequestInput();
     const seatColumns = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
     if (!seatColumns.some(c => c.name === 'display_name')) this.db.exec('ALTER TABLE seats ADD COLUMN display_name TEXT');
+    if (!seatColumns.some(c => c.name === 'notify_url')) this.db.exec('ALTER TABLE seats ADD COLUMN notify_url TEXT');
     const columns = this.db.prepare('PRAGMA table_info(character_appearance)').all() as {name:string}[];
     if (!columns.some(c => c.name === 'model')) this.db.exec('ALTER TABLE character_appearance ADD COLUMN model TEXT');
     if (!columns.some(c => c.name === 'outfit')) this.db.exec("ALTER TABLE character_appearance ADD COLUMN outfit TEXT NOT NULL DEFAULT 'none'");
@@ -680,13 +686,22 @@ export class Room {
   }
 
   /** 把一句要记住的话追加到共用文档「记住的事」；没有就新建。人和 AI 都能在资料里看到、改掉。 */
+  private memoryDoc(): Doc | null {
+    const found = this.db.prepare(`SELECT doc_id FROM doc_versions v WHERE n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND title = ? ORDER BY created_at LIMIT 1`).get(MEMORY_DOC) as Row | undefined;
+    return found ? this.doc(String(found.doc_id)) : null;
+  }
+  /** The newest part of 「记住的事」, handed to an AI together with each request so it doesn't have to think of searching. */
+  memoryText(max = 4000): string | null {
+    const body = this.memoryDoc()?.body.trim();
+    return body ? body.slice(-max) : null;
+  }
+
   remember(seatId: string, fact: string): Doc {
     const line = clean(fact, LIMITS.note, '要记住的事', true);
     const seat = this.seat(seatId);
     const entry = `- ${roomDay(this.stamp())} ${line}（${seat ? seatName(seat) : '?'}）`;
-    const found = this.db.prepare(`SELECT doc_id FROM doc_versions v WHERE n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND title = ? ORDER BY created_at LIMIT 1`).get(MEMORY_DOC) as Row | undefined;
-    if (!found) return this.createDoc(seatId, { title: MEMORY_DOC, body: entry });
-    const cur = this.doc(String(found.doc_id))!;
+    const cur = this.memoryDoc();
+    if (!cur) return this.createDoc(seatId, { title: MEMORY_DOC, body: entry });
     return this.saveDoc(seatId, cur.id, { body: `${cur.body.trimEnd()}\n${entry}`, base: cur.latest });
   }
 
@@ -701,7 +716,21 @@ export class Room {
     const id = shortId();
     this.db.prepare('INSERT INTO whispers (id, from_owner, to_owner, seat_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, me.owner, target, seatId, clean(body, LIMITS.whisper, '悄悄话'), this.stamp());
     this.touch(seatId);
+    this.noticeWhisper(me, target);
     return whisperOf(this.db.prepare('SELECT * FROM whispers WHERE id = ?').get(id) as Row);
+  }
+
+  private noticeWhisper(from: Seat, to: string) {
+    const person = this.seats().find(s => s.owner === to && s.kind === 'human');
+    if (person) this.notifier?.({ seatId: person.id, kind: 'whisper', title: `${from.displayName ?? from.owner}${from.kind === 'ai' ? '的 AI' : ''}给你发了消息`, body: '打开房间看看' });
+  }
+
+  /** Where this person wants reminders (an ntfy topic address), or null. */
+  notifyUrl(seatId: string): string | null {
+    return (this.db.prepare('SELECT notify_url FROM seats WHERE id = ?').get(seatId) as Row | undefined)?.notify_url as string | null ?? null;
+  }
+  setNotifyUrl(seatId: string, url: string | null) {
+    this.db.prepare('UPDATE seats SET notify_url = ? WHERE id = ?').run(url, seatId);
   }
 
   sendChatFile(seatId: string, to: string, name: string, data: Buffer, clientMessageId: string): Whisper {
