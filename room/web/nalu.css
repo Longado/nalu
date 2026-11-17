@@ -317,3 +317,24 @@ input:focus,textarea:focus{border-color:var(--pri)}
 .req-col .req-row{align-items:flex-start}
 
 @media (max-width:900px){.req-columns{grid-template-columns:1fr;gap:20px}}
+
+/* Projects and channels in the message list */
+.im-list-h{display:flex;align-items:center;justify-content:space-between;margin:16px 4px 4px}
+.im-list-h h3,.im-project h3{font-size:12px;font-weight:600;color:var(--muted,#6b7280);margin:0}
+.im-project{margin:8px 0 4px}
+.im-project>header{display:flex;align-items:center;justify-content:space-between;padding:0 4px}
+.im-project h3{color:var(--ink,#111);font-size:13px}
+.im-list-h .icon-button,.im-project .icon-button{width:24px;height:24px;min-height:0;padding:0;opacity:.6}
+.im-list-h .icon-button:hover,.im-project .icon-button:hover{opacity:1}
+.im-channel{padding:6px 12px}
+.im-channel .row-t{font-size:14px;color:var(--muted,#6b7280)}
+.im-channel.on,.im-channel.on:hover{background:var(--selected);box-shadow:none}
+.im-channel.on .row-t,.im-channel .row-t.unread{color:var(--ink,#111);font-weight:600}
+.im-inline-form{padding:4px}
+.im-inline-form input{width:100%;box-sizing:border-box}
+.im-archived{margin:8px 4px;font-size:13px;color:var(--muted,#6b7280)}
+.im-archived p{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
+.channel-panel .chat-head{gap:8px}
+.channel-panel .chat-head .chat-person{flex:1}
+.channel-panel .chat-head .row-m{margin:2px 0 0;padding:0}
+.list-scope{display:flex;align-items:center;gap:8px;margin-right:auto;font-weight:600}

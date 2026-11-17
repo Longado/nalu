@@ -52,6 +52,7 @@ const state = {
   docId: null, doc: null, docMode: 'view', docError: '', // 文档：view | edit | history | new
   peer: null, // 悄悄话对象
   drafts: {}, uploading: false, uploads: [], connection: '',
+  channel: null, channelMsgs: {}, newProject: false, newChannelFor: null, docProject: null,
   workspaceOpen: false, workspaceExpanded: false, materialTab: 'share',
   reactionSeen: new Map(), companionMotion: new Map(), pokePending: new Set(), pokeErrors: new Map(),
   connect: null, // 连接 AI 面板：null | 'ask' | 命令
@@ -332,7 +333,7 @@ function paintRoomInvitation() {
 function changeSection(section) {
   state.section = section;
   if (section === 'materials') state.workspaceOpen = true;
-  if (section === 'messages' && state.peer) state.mobileThread = true;
+  if (section === 'messages' && (state.peer || state.channel)) state.mobileThread = true;
   syncSection();
   syncWorkspace();
   if (section === 'room') attachLiveIsland();
@@ -525,11 +526,13 @@ function sharePane() {
 // ---------- 文档 ----------
 
 function docList() {
-  const add = '<button class="btn pri sm" type="button" data-newdoc>新建文档</button>';
-  if (!d().docs.length) return `<div class="list-h">${add}</div><p class="empty">还没有共用文档。两个人和 AI 都能改，每次保存都留一版。</p>`;
-  return `<div class="list-h">${add}</div><ol class="feed">${d().docs.map((doc) => `<li><button type="button" class="row${state.docId === doc.id ? ' on' : ''}" data-doc="${esc(doc.id)}">
+  const project = state.docProject && projectOf(state.docProject);
+  const add = `${project ? `<span class="list-scope">${esc(project.name)}<button class="btn sm" type="button" data-all-docs>全部资料</button></span>` : ''}<button class="btn pri sm" type="button" data-newdoc>新建文档</button>`;
+  const docs = project ? d().docs.filter(x => x.projectId === project.id) : d().docs;
+  if (!docs.length) return `<div class="list-h">${add}</div><p class="empty">${project ? '这个项目还没有资料。' : '还没有共用文档。大家和 AI 都能改，每次保存都留一版。'}</p>`;
+  return `<div class="list-h">${add}</div><ol class="feed">${docs.map((doc) => `<li><button type="button" class="row${state.docId === doc.id ? ' on' : ''}" data-doc="${esc(doc.id)}">
       <span class="row-t">${state.fresh.has(doc.id) ? '<i class="dot" aria-label="有改动"></i>' : ''}${esc(doc.title)}</span>
-      <span class="row-m">${byline(doc.seatId)}<span>${time(doc.updatedAt)}</span><span>第 ${doc.n} 版</span></span>
+      <span class="row-m">${byline(doc.seatId)}<span>${time(doc.updatedAt)}</span>${!project && doc.projectId ? `<span>${esc(projectOf(doc.projectId)?.name ?? '')}</span>` : ''}</span>
     </button></li>`).join('')}</ol>`;
 }
 
@@ -1074,14 +1077,72 @@ function returnToDiscussion(id) {
 
 // ---------- 悄悄话 ----------
 
+// ---------- 项目和频道 ----------
+
+const channelSeen = id => localStorage.getItem(`nalu-ch-${id}`) ?? '';
+const projectOf = id => (d().projects ?? []).find(p => p.id === id);
+const channelById = id => (d().projects ?? []).flatMap(p => p.channels).find(c => c.id === id);
+
+function projectsListHtml() {
+  const projects = d().projects ?? [];
+  const active = projects.filter(p => !p.archivedAt), archived = projects.filter(p => p.archivedAt);
+  const channelRow = c => `<li><button type="button" class="row im-channel${state.channel === c.id ? ' on' : ''}" data-channel="${esc(c.id)}"><span class="row-t${c.lastAt && c.lastAt > channelSeen(c.id) && state.channel !== c.id ? ' unread' : ''}">${esc(c.name)}</span></button></li>`;
+  const project = p => `<section class="im-project" data-project="${esc(p.id)}"><header><h3>${esc(p.name)}</h3><button class="btn icon-button sm" type="button" data-new-channel="${esc(p.id)}" aria-label="在「${esc(p.name)}」里开频道" title="开频道">${icon('plus')}</button></header><ol class="feed">${p.channels.filter(c => !c.archivedAt).map(channelRow).join('')}</ol>${state.newChannelFor === p.id ? `<form class="im-inline-form" data-form="new-channel" data-project="${esc(p.id)}"><input name="name" maxlength="30" required placeholder="频道名，比如 前端" aria-label="频道名" autocomplete="off"><button type="submit" hidden>开频道</button><p class="err" role="alert" hidden></p></form>` : ''}</section>`;
+  return `<header class="im-list-h"><h3>项目</h3><button class="btn icon-button sm" type="button" data-new-project aria-label="新项目" title="新项目">${icon('plus')}</button></header>${state.newProject ? `<form class="im-inline-form" data-form="new-project"><input name="name" maxlength="40" required placeholder="项目名，比如 官网改版" aria-label="项目名" autocomplete="off"><button type="submit" hidden>新建</button><p class="err" role="alert" hidden></p></form>` : ''}${active.length ? active.map(project).join('') : state.newProject ? '' : '<p class="empty">一件事一个项目，项目里可以分频道。</p>'}${archived.length ? `<details class="im-archived"><summary>已归档（${archived.length}）</summary>${archived.map(p => `<p><span>${esc(p.name)}</span><button class="btn sm" type="button" data-unarchive-project="${esc(p.id)}">恢复</button></p>`).join('')}</details>` : ''}<header class="im-list-h"><h3>私聊</h3></header>`;
+}
+
+function channelThreadHtml(id) {
+  const list = state.channelMsgs[id];
+  if (!list) return '<p class="chat-empty">正在打开…</p>';
+  if (!list.length) return '<p class="chat-empty">这里还没有消息</p>';
+  const joined = (a, b) => a && b && a.seatId === b.seatId && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) < 5 * 60_000;
+  return `<ol class="thread">${list.map((m, i) => {
+    const seat = seatById(m.seatId), mine = m.seatId === d().me.id, first = !joined(list[i - 1], m);
+    const head = !first ? '' : mine ? `<span class="row-m"><span>${time(m.createdAt)}</span></span>` : `${avatarHtml(seat?.owner ?? '?', seat?.kind === 'ai')}<span class="row-m">${byline(m.seatId)}<span>${time(m.createdAt)}</span></span>`;
+    return `<li class="${[mine && 'mine', first ? 'first' : 'cont', !joined(m, list[i + 1]) && 'last'].filter(Boolean).join(' ')}">${head}<p>${esc(m.body)}</p></li>`;
+  }).join('')}</ol>`;
+}
+
+function channelPane() {
+  const c = channelById(state.channel), p = c && projectOf(c.projectId);
+  if (!c || !p) return '<aside class="chat-panel" data-peer-name="#none"><p class="chat-empty">这个频道不在了。</p></aside>';
+  const key = `#${c.id}`;
+  return `<aside class="chat-panel channel-panel" data-peer-name="${esc(key)}" aria-label="频道：${esc(c.name)}">
+    <header class="chat-head"><button class="btn icon-button" type="button" data-chat-back aria-label="返回会话">${icon('chevron-left')}</button><div class="chat-person"><h2>${esc(c.name)}</h2><p class="row-m"><span>${esc(p.name)}</span></p></div><button class="btn sm" type="button" data-project-docs="${esc(p.id)}">项目资料</button><button class="btn sm" type="button" data-archive-channel="${esc(c.id)}">归档频道</button>${p.channels.filter(x => !x.archivedAt).length === 1 ? `<button class="btn sm" type="button" data-archive-project="${esc(p.id)}">归档项目</button>` : ''}</header>
+    <p class="chat-connection" role="status" ${state.connection ? '' : 'hidden'}>${esc(state.connection)}</p>
+    <div data-thread role="log" aria-label="频道消息" aria-live="polite" aria-relevant="additions">${channelThreadHtml(c.id)}</div>
+    <button class="btn sm chat-new" type="button" data-new-messages hidden>查看新消息</button>
+    <form class="chat-compose" data-form="channel" data-channel="${esc(c.id)}">
+      <span></span>
+      <textarea name="body" maxlength="4000" rows="1" required aria-label="消息" placeholder="说点什么…">${esc(state.drafts[key] ?? '')}</textarea>
+      <p class="err" role="alert" hidden></p>
+      <div class="chat-send"><button class="btn pri send-button" type="submit" aria-label="发送" title="发送（Enter）" ${state.drafts[key]?.trim() ? '' : 'disabled'}>${icon('arrow-up')}</button></div>
+    </form>
+  </aside>`;
+}
+
+async function loadChannel(id) {
+  const { messages } = await api(`/api/channels/${encodeURIComponent(id)}/messages`);
+  state.channelMsgs[id] = messages;
+  if (messages.length) localStorage.setItem(`nalu-ch-${id}`, messages.at(-1).createdAt);
+}
+
+async function openChannel(id) {
+  Object.assign(state, { channel: id, newChannelFor: null });
+  app.querySelector('.im-peer-list').innerHTML = whisperList();
+  focusChat(); updateChat(true);
+  try { await loadChannel(id); } catch (error) { state.connection = error.message; }
+  if (state.channel === id) { updateChat(true); app.querySelector('.im-peer-list').innerHTML = whisperList(); }
+}
+
 function whisperList() {
   const peers = others();
-  if (!peers.length) return '<p class="empty">房间里还没有别人</p>';
-  return `<ol class="feed">${peers.map((p) => {
+  if (!peers.length) return `${projectsListHtml()}<p class="empty">房间里还没有别人</p>`;
+  return `${projectsListHtml()}<ol class="feed">${peers.map((p) => {
     const thread = d().whispers.filter((w) => w.from === p || w.to === p);
     const last = thread.at(-1);
     const fresh = thread.some((w) => state.fresh.has(w.id));
-    return `<li ${state.messageFilter === 'unread' && !fresh ? 'hidden' : ''}><button type="button" class="row im-peer${state.peer === p ? ' on' : ''}" data-peer="${esc(p)}">
+    return `<li ${state.messageFilter === 'unread' && !fresh ? 'hidden' : ''}><button type="button" class="row im-peer${state.peer === p && !state.channel ? ' on' : ''}" data-peer="${esc(p)}">
       ${avatarHtml(p)}<span class="im-peer-copy"><span class="row-t"><span class="im-peer-name">${esc(ownerName(p))}</span>${fresh ? '<i class="dot" aria-label="新"></i>' : ''}${last ? `<time>${time(last.createdAt)}</time>` : ''}</span>
       <span class="row-m">${last ? esc(last.body.slice(0, 56)) : '从一句话开始'}</span></span>
     </button></li>`;
@@ -1107,13 +1168,16 @@ function threadHtml(peer) {
   }).join('')}</ol>`;
 }
 
+const emptyChatHtml = () => `<p class="chat-empty">${others().length ? '选左边的一个频道或一个人开始聊' : '房间里还没有别人。把邀请链接发给朋友，他进来后就能聊了。'}</p>`;
+
 function whisperPane() {
+  if (state.channel) return channelPane();
   const peer = state.peer;
   return `<aside class="chat-panel" data-peer-name="${esc(peer ?? '')}" aria-label="双人聊天">
     <header class="chat-head"><button class="btn icon-button" type="button" data-chat-back aria-label="返回会话">${icon('chevron-left')}</button>${peer ? avatarHtml(peer) : ''}<div class="chat-person"><h2>${peer ? esc(ownerName(peer)) : '聊天'}</h2>${peer ? presence(peer) : ''}</div><button class="btn icon-button chat-materials" type="button" data-section="materials" aria-label="打开共同资料" title="共同资料">${icon('files')}</button><button class="btn icon-button" type="button" data-section="room" aria-label="进入房间" title="进入房间">${icon('island')}</button><details class="chat-privacy"><summary class="icon-button" aria-label="谁能看到对话" title="谁能看到对话">${icon('info')}</summary><p>你、对方和你们各自连接的 AI。AI 发言会注明是谁的 AI。</p></details></header>
     <p class="chat-connection" role="status" ${state.connection ? '' : 'hidden'}>${esc(state.connection)}</p>
     <div data-conversation-requests>${conversationRequestsHtml()}</div>
-    <div data-thread role="log" aria-label="聊天消息" aria-live="polite" aria-relevant="additions">${peer ? threadHtml(peer) : '<p class="chat-empty">等另一个人进入房间，就可以在这里聊天。</p>'}</div>
+    <div data-thread role="log" aria-label="聊天消息" aria-live="polite" aria-relevant="additions">${peer ? threadHtml(peer) : emptyChatHtml()}</div>
     <button class="btn sm chat-new" type="button" data-new-messages hidden>查看新消息</button>
     <form class="chat-compose" data-form="whisper" data-peer="${esc(peer ?? '')}">
       <button class="btn icon-button chat-attach" type="button" data-chat-upload aria-label="发送文件或图片" title="发送文件或图片" ${peer ? '' : 'disabled'}>${icon('paperclip')}</button>
@@ -1127,17 +1191,18 @@ function whisperPane() {
 function focusChat() {
   changeSection('messages');
   updateChat();
-  app.querySelector('[data-form=whisper] textarea')?.focus({ preventScroll: true });
+  app.querySelector('[data-form=whisper] textarea, [data-form=channel] textarea')?.focus({ preventScroll: true });
 }
 
 function updateChat(forceBottom = false) {
   let panel = app.querySelector('.chat-panel');
   if (!panel) return;
-  if (panel.dataset.peerName !== (state.peer ?? '')) { panel.outerHTML = whisperPane(); panel = app.querySelector('.chat-panel'); syncSection(); forceBottom = true; }
+  const key = state.channel ? `#${state.channel}` : (state.peer ?? '');
+  if (panel.dataset.peerName !== key) { panel.outerHTML = whisperPane(); panel = app.querySelector('.chat-panel'); syncSection(); forceBottom = true; }
   const thread = panel.querySelector('[data-thread]');
   const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48;
   const before = thread.scrollTop;
-  const html = state.peer ? threadHtml(state.peer) : '<p class="chat-empty">等另一个人进入房间，就可以在这里聊天。</p>';
+  const html = state.channel ? channelThreadHtml(state.channel) : state.peer ? threadHtml(state.peer) : emptyChatHtml();
   if (thread.innerHTML !== html) {
     thread.innerHTML = html;
     if (atBottom || forceBottom) thread.scrollTop = thread.scrollHeight;
@@ -1490,12 +1555,18 @@ async function load(first = false) {
   if (first) for (const r of data.reactions ?? []) state.reactionSeen.set(r.owner, r.revision);
   state.version = data.version;
   syncRequestInbox(data.requests ?? []);
-  if (!state.peer && others().length === 1) state.peer = others()[0];
+  if (!state.peer && !state.channel) {
+    // Open where things last happened: the busiest-recent channel, or the only other person.
+    const recent = (data.projects ?? []).filter(p => !p.archivedAt).flatMap(p => p.channels.filter(c => !c.archivedAt)).sort((a, b) => (b.lastAt ?? b.createdAt).localeCompare(a.lastAt ?? a.createdAt))[0];
+    if (recent) { state.channel = recent.id; await loadChannel(recent.id).catch(() => {}); }
+    else if (others().length === 1) state.peer = others()[0];
+  }
   if (state.open) state.detail = await api(`/api/items/${encodeURIComponent(state.open)}`).catch(() => state.detail);
   // 正在看最新版的文档跟着更新；看旧版本或正在编辑时不动
   if (state.docId && state.docMode === 'view' && state.doc?.n === state.doc?.latest) {
     state.doc = (await api(`/api/docs/${encodeURIComponent(state.docId)}`).catch(() => ({ doc: state.doc }))).doc;
   }
+  if (state.channel) await loadChannel(state.channel).catch(() => {});
   first ? render() : refresh();
   showAway();
   // 页面把这些新的摆出来、人也看着时，下次进门不再算新；这次打开期间的小圆点留在本页
@@ -1566,7 +1637,7 @@ async function patchTask(id, patch) {
 }
 
 function openPeer(p) {
-  Object.assign(state, { peer: p });
+  Object.assign(state, { peer: p, channel: null });
   d().whispers.filter((w) => w.from === p).forEach((w) => state.fresh.delete(w.id));
   app.querySelector('.im-peer-list').innerHTML = whisperList();
   focusChat(); updateChat(true);
@@ -1759,6 +1830,17 @@ document.addEventListener('click', async (e) => {
   }
   if (el('#me-menu button')) meMenu.hidePopover();
   if (el('button[data-section]')) return changeSection(el('button[data-section]').dataset.section);
+  if (el('[data-channel]')) return void openChannel(el('[data-channel]').dataset.channel);
+  if (el('[data-new-project]')) { state.newProject = !state.newProject; app.querySelector('.im-peer-list').innerHTML = whisperList(); app.querySelector('[data-form=new-project] input')?.focus(); return; }
+  if (el('[data-new-channel]')) { const id = el('[data-new-channel]').dataset.newChannel; state.newChannelFor = state.newChannelFor === id ? null : id; app.querySelector('.im-peer-list').innerHTML = whisperList(); app.querySelector('[data-form=new-channel] input')?.focus(); return; }
+  if (el('[data-archive-channel], [data-archive-project], [data-unarchive-project]')) {
+    const b = el('[data-archive-channel], [data-archive-project], [data-unarchive-project]');
+    const [path, archived] = b.dataset.archiveChannel ? [`/api/channels/${encodeURIComponent(b.dataset.archiveChannel)}/archive`, true] : b.dataset.archiveProject ? [`/api/projects/${encodeURIComponent(b.dataset.archiveProject)}/archive`, true] : [`/api/projects/${encodeURIComponent(b.dataset.unarchiveProject)}/archive`, false];
+    void post(path, { archived }).then(async () => { if (archived) state.channel = null; await load(); updateChat(true); app.querySelector('.im-peer-list').innerHTML = whisperList(); }).catch(error => { state.connection = error.message; updateChat(); });
+    return;
+  }
+  if (el('[data-project-docs]')) { state.docProject = el('[data-project-docs]').dataset.projectDocs; state.tab = 'doc'; state.docId = null; changeSection('materials'); render(); return; }
+  if (el('[data-all-docs]')) { state.docProject = null; app.querySelector('.list').innerHTML = listHtml(); return; }
   if (el('[data-chat-back]')) { state.mobileThread = false; syncSection(); app.querySelector('.im-sidebar [data-peer]')?.focus({preventScroll:true}); return; }
   if (el('[data-message-filter]')) {
     state.messageFilter = el('[data-message-filter]').dataset.messageFilter;
@@ -1893,7 +1975,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.isComposing && sceneBar && !sceneBar.hidden) { sceneBar.hidden = true; syncWorkspace(); app.querySelector('[data-scenes]')?.focus(); return; }
   if (e.key === 'Escape' && !e.isComposing && appearanceBar && !appearanceBar.hidden) { appearanceBar.hidden = true; syncWorkspace(); app.querySelector('[data-me]')?.focus(); return; }
   if (e.key === 'Escape' && !e.isComposing) { closePops(); if (state.growOpen) closeGrow(); if (state.workspaceOpen && state.section === 'materials') closeWorkbench(); app.querySelector('.chat-privacy[open]')?.removeAttribute('open'); }
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.closest?.('[data-form=whisper] textarea')) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.closest?.('[data-form=whisper] textarea, [data-form=channel] textarea')) {
     e.preventDefault();
     if (e.target.value.trim() && !e.target.form.dataset.sending) e.target.form.requestSubmit();
   }
@@ -1903,9 +1985,9 @@ app.addEventListener('input', e => {
   if (e.target.matches('[data-batch-title]')) { savedBatches.title = e.target.value; return; }
   const profile = e.target.closest?.('[data-form=profile]');
   if (profile) { profile.querySelector('[data-profile-status]').hidden = true; return; }
-  const form = e.target.closest?.('[data-form=whisper]');
+  const form = e.target.closest?.('[data-form=whisper], [data-form=channel]');
   if (!form) return;
-  state.drafts[form.dataset.peer] = e.target.value;
+  state.drafts[form.dataset.channel ? `#${form.dataset.channel}` : form.dataset.peer] = e.target.value;
   fitComposer(e.target);
   form.querySelector('[type=submit]').disabled = !e.target.value.trim() || !!form.dataset.sending;
 });
@@ -2011,7 +2093,7 @@ app.addEventListener('submit', async (e) => {
       form.reset();
       await load();
     } else if (kind === 'newdoc') {
-      const { doc } = await post('/api/docs', { title: f.title, body: f.body });
+      const { doc } = await post('/api/docs', { title: f.title, body: f.body, projectId: state.docProject });
       state.docMode = 'view';
       await load();
       await openDoc(doc.id);
@@ -2029,6 +2111,24 @@ app.addEventListener('submit', async (e) => {
       state.taskMode = 'view';
       await load();
       render();
+    } else if (kind === 'new-project') {
+      const { project } = await post('/api/projects', { name: f.name });
+      state.newProject = false;
+      await load();
+      await openChannel(project.channels[0].id);
+    } else if (kind === 'new-channel') {
+      const { channel } = await post(`/api/projects/${encodeURIComponent(form.dataset.project)}/channels`, { name: f.name });
+      state.newChannelFor = null;
+      await load();
+      await openChannel(channel.id);
+    } else if (kind === 'channel') {
+      const id = form.dataset.channel, key = `#${id}`;
+      const { message } = await post(`/api/channels/${encodeURIComponent(id)}/messages`, { body: f.body });
+      state.channelMsgs[id] = [...(state.channelMsgs[id] ?? []), message];
+      localStorage.setItem(`nalu-ch-${id}`, message.createdAt);
+      if (form.elements.body.value === f.body) { form.elements.body.value = ''; state.drafts[key] = ''; fitComposer(form.elements.body); }
+      updateChat(true);
+      await load().catch(() => { state.connection = '消息已发送，正在重新连接。'; });
     } else if (kind === 'whisper') {
       const { whisper } = await post('/api/whispers', { to: form.dataset.peer, body: f.body });
       if (!d().whispers.some(w => w.id === whisper.id)) d().whispers.push(whisper);
