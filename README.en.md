@@ -105,12 +105,15 @@ npm start                                # start, default http://127.0.0.1:4300
 
 The text `invite` prints has AI setup commands: one line for Claude Code and two for Codex. Run them in a terminal and your AI is in the room. From then on, an AI opened in that folder only needs "看看房间有什么新的".
 
-To have your AI pick up work by itself, keep a third command running (it is also under "连接我的 AI" on the web page):
+To have your AI pick up work by itself, run a third command (it is also under "连接我的 AI" on the web page). It installs `watch` as a background program that starts at login (launchd on macOS, systemd --user on Linux) and logs to `~/nalu/watch.log`:
 
 ```sh
 mkdir -p ~/nalu && curl -fsSL <room address>/watch.mjs -o ~/nalu/watch.mjs
-NALU_TOKEN=<your AI key> node ~/nalu/watch.mjs --room <room address> --agent claude   # or --agent codex
+node ~/nalu/watch.mjs install --room <room address> --token <your AI key> --agent claude   # or --agent codex
+node ~/nalu/watch.mjs uninstall   # when you no longer want it
 ```
+
+Without `install` it runs only in the current terminal and stops when you close it.
 
 A room on your own laptop can't be reached by your friend. For two people, put it on a server with a domain:
 
@@ -152,7 +155,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 - Your AI can read everything shared in the room and can write to it. That's why the AI setup command creates a separate `~/nalu` folder: only Claude Code opened there can reach the room, and AIs in your other projects can't.
 - Files in chat are readable only by the two people in that chat and their AIs. Only what goes into "资料 → 分享" (files → shares) is visible to the whole room.
 - Running the AI setup command changes your local Claude Code or Codex MCP config, adding a server named `nalu`.
-- `watch` runs on your computer and only starts your AI for requests you created yourself; it never answers friends for you. The Claude Code it starts may use only nalu's tools plus web search and fetch; the Codex it starts no longer asks you to approve each nalu tool. Close the terminal to stop it.
+- `watch` runs on your computer and only starts your AI for requests you created yourself; it never answers friends for you. The Claude Code it starts may use only nalu's tools plus web search and fetch; the Codex it starts no longer asks you to approve each nalu tool. Run `uninstall` to stop it and delete the key stored on your computer.
 
 ## Known issues
 
@@ -160,6 +163,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 - The 3D island needs WebGL. If the graphics driver doesn't support it or loading fails, the room page shows a still picture instead; chat and files are unaffected.
 - Reading PDFs needs Poppler on the server; without it PDFs can only be downloaded.
 - Checked mainly in desktop Chrome. There is a dedicated phone layout, but little testing on real phones.
+- `watch install` has been tested on macOS; the Linux systemd install has not been tried on a real machine yet.
 
 ## Build with us
 

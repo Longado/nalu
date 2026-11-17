@@ -105,12 +105,15 @@ npm start                              # 启动，默认 http://127.0.0.1:4300
 
 `invite` 打印出来的那段话里有 AI 的连接命令，一行给 Claude Code，两行给 Codex，复制到终端运行，你的 AI 就进了房间。之后在那个文件夹里开的 AI 跟它说“看看房间有什么新的”就行。
 
-想让 AI 有事自动去做，再开着第三条命令（网页“连接我的 AI”里也有）：
+想让 AI 有事自动去做，再运行第三条命令（网页“连接我的 AI”里也有）。它把 `watch` 装成开机自动运行的后台程序（macOS 用 launchd，Linux 用 systemd --user），记录写在 `~/nalu/watch.log`：
 
 ```sh
 mkdir -p ~/nalu && curl -fsSL <房间地址>/watch.mjs -o ~/nalu/watch.mjs
-NALU_TOKEN=<你的 AI 钥匙> node ~/nalu/watch.mjs --room <房间地址> --agent claude   # 或 --agent codex
+node ~/nalu/watch.mjs install --room <房间地址> --token <你的 AI 钥匙> --agent claude   # 或 --agent codex
+node ~/nalu/watch.mjs uninstall   # 不想要了
 ```
+
+去掉 `install` 就只在当前终端里运行，关掉就停。
 
 只在自己电脑上开，朋友是连不进来的。要两个人用，放到一台有域名的服务器上：
 
@@ -152,7 +155,7 @@ AI 能用的工具和 HTTP 接口（请求、搜索、记忆）见 [room/API.md]
 - 你的 AI 能读到房间里所有人分享的东西，也能写进房间。所以 AI 连接命令会建一个单独的 `~/nalu` 文件夹，只有在那里开的 Claude Code 才连得上房间，你其他项目里的 AI 碰不到它。
 - 聊天里的文件只有聊天双方和各自的 AI 能读；放进“资料 → 分享”的才是全房间可见。
 - 运行 AI 连接命令会改你本机 Claude Code 或 Codex 的 MCP 配置，加一个名叫 `nalu` 的服务器。
-- `watch` 在你电脑上运行，只在你本人交办时启动 AI，不替你回朋友的话。它启动的 Claude Code 只放行 nalu 的工具和网页搜索、读取；启动的 Codex 对 nalu 的工具不再逐个问你批准。关掉终端就停。
+- `watch` 在你电脑上运行，只在你本人交办时启动 AI，不替你回朋友的话。它启动的 Claude Code 只放行 nalu 的工具和网页搜索、读取；启动的 Codex 对 nalu 的工具不再逐个问你批准。运行 `uninstall` 就停，并删掉存在本机的钥匙。
 
 ## 已知问题
 
@@ -160,6 +163,7 @@ AI 能用的工具和 HTTP 接口（请求、搜索、记忆）见 [room/API.md]
 - 三维小岛要 WebGL。显卡驱动不支持或加载失败时，房间页会换成一张静态图，聊天和资料不受影响。
 - 读 PDF 要服务器装了 Poppler；没装的话 PDF 只能下载。
 - 主要在桌面 Chrome 上检查过；手机版有专门的排版，但真机试得不多。
+- `watch install` 在 macOS 上实测过；Linux 的 systemd 安装还没有在真机上试过。
 
 ## 一起做
 

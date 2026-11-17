@@ -1221,8 +1221,8 @@ function commandsHtml(c, done) {
     <h3>用 Codex：运行这两行，第一行也写进 ~/.zshrc</h3>
     <pre class="cmd">${esc(c.codex)}</pre><button class="btn sm" type="button" data-copy="codex">复制</button>
     <p>连上以后跟它说「看看房间有什么新的」「把这个写进共用文档」「跟对方说句悄悄话」。第一次用它会问要不要允许，选允许。</p>
-    ${c.watch ? `<h3>想让它有事自动去做（可选）：开着这一行</h3>
-    <p class="muted">你在网页上交给 AI 的事，它会在后台叫起 Claude Code 做完，结果放回房间。用 Codex 就把最后的 claude 换成 codex。关掉终端就停。</p>
+    ${c.watch ? `<h3>想让它有事自动去做（可选）：运行这一行</h3>
+    <p class="muted">以后开机它就在后台看着房间，你在网页上交给 AI 的事，它会叫起 Claude Code 做完，结果放回房间。用 Codex 就把最后的 claude 换成 codex。不想要了运行 node ~/nalu/watch.mjs uninstall。</p>
     <pre class="cmd">${esc(c.watch)}</pre><button class="btn sm" type="button" data-copy="watch">复制</button>` : ''}
     <p class="ai-wait" data-aiwait>等你的 AI 进来……它一连上，这里就会说。</p>
     <div class="acts">${done}</div>
