@@ -288,7 +288,7 @@ function aiListHtml() {
 }
 
 function aiViewHtml() {
-  return `<section class="ai-view" aria-label="AI 接入与状态" hidden><header class="view-head"><h2>我的 AI</h2><button class="btn" type="button" data-connect>连接我的 AI</button></header><div class="ai-content"><div class="ai-seats">${aiSeatsHtml()}</div><section class="ai-connection" data-ai-connect-content ${state.connect ? '' : 'hidden'}>${state.connect ? connectPane() : ''}</section><p class="ai-boundary">连接后，AI 能读共同资料、改文档和事项，也能加入对话。请求在你自己的 AI 工具里领取。</p><section class="request-list" data-ai-requests aria-label="我的 AI 请求">${myRequestsHtml()}</section></div></section>`;
+  return `<section class="ai-view" aria-label="AI 接入与状态" hidden><header class="view-head"><h2>我的 AI</h2><button class="btn" type="button" data-connect>连接我的 AI</button></header><div class="ai-content"><div class="ai-seats">${aiSeatsHtml()}</div><section class="ai-connection" data-ai-connect-content ${state.connect ? '' : 'hidden'}>${state.connect ? connectPane() : ''}</section><p class="ai-boundary">装了自动接活，交给 AI 的事会在你电脑上自己做完，结果回到聊天里。</p><section class="request-list" data-ai-requests aria-label="我的 AI 请求">${myRequestsHtml()}</section></div></section>`;
 }
 
 function aiSeatsHtml() {
@@ -558,7 +558,7 @@ function docPane() {
     ? `<ol class="versions">${doc.versions.map((v) => `<li><button type="button" class="ver${v.n === doc.n ? ' on' : ''}" data-ver="${v.n}">第 ${v.n} 版<span class="row-m">${byline(v.seatId)}<span>${time(v.createdAt)}</span></span></button></li>`).join('')}</ol>` : '';
   return `<article class="reader">
     <h2>${esc(doc.title)}</h2>
-    <p class="row-m">${byline(doc.seatId)}<span>${time(doc.updatedAt)}</span><span>第 ${doc.n} 版${old ? `（最新是第 ${doc.latest} 版）` : ''}</span></p>
+    <p class="row-m doc-by">${byline(doc.seatId)}<span>${time(doc.updatedAt)}</span>${old ? `<span>第 ${doc.n} 版（最新是第 ${doc.latest} 版）</span>` : ''}</p>
     <div class="acts doc-acts">
       ${old ? `<button class="btn pri sm" type="button" data-restore>恢复成这一版</button><button class="btn sm" type="button" data-ver="${doc.latest}">回到最新版</button>`
         : '<button class="btn pri sm" type="button" data-docedit>编辑</button>'}
@@ -567,7 +567,7 @@ function docPane() {
     ${state.docError ? `<p class="err">${esc(state.docError)}</p>` : ''}
     ${history}
     ${docOriginHtml(doc.origin)}
-    <div class="body doc-body markdown">${doc.body ? markdownText(doc.body) : '<span class="muted">（空）</span>'}</div>
+    <div class="body doc-body markdown">${doc.body ? markdownText(docBody(doc)) : '<span class="muted">（空）</span>'}</div>
   </article>`;
 }
 
@@ -837,6 +837,22 @@ function requestMessageSourceHtml(source, preview = false) {
 const requestInputOption = source => source.attachment ? `不补充 PDF，已包含原消息${source.attachment.mime.startsWith('image/') ? '图片' : '文件'}` : '不补充 PDF，仅使用原消息';
 const requestBackLabel = r => r.sourceSnapshot.attachment ? (r.sourceSnapshot.attachment.mime.startsWith('image/') ? '返回原图消息' : '返回原文件消息') : '返回原讨论';
 
+// One line per request in chat and lists: who, what happened, one action. Everything else lives in the request dialog.
+function requestLine(r, withGoal = false) {
+  const mine = ownRequest(r), ai = mine ? '你的 AI ' : `${seatById(r.targetAiSeatId)?.name ?? 'AI'} `;
+  const docTitle = r.resultDocId ? d().docs.find(doc => doc.id === r.resultDocId)?.title : null;
+  const [text, action] = {
+    pending: [mine ? pendingNote(r, mine).split('。')[0] : `等${ai.trim()}领取`, null],
+    working: [`${ai}正在做`, null],
+    needs_input: [requestAnswered(r) ? `已回答，${ai}正在接着做` : `${ai}在问你：${questionText(r)}`, requestAnswered(r) || !mine ? null : `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>`],
+    cancel_requested: ['正在停下', null],
+    done: [`${ai}整理好了《${docTitle ?? r.resultSummary ?? '共同笔记'}》`, `<button class="btn sm" type="button" data-request-result="${esc(r.id)}">打开</button>`],
+    failed: [`没做成：${(r.errorMessage || '这次没完成').split(/[：:。]/)[0]}`, mine ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>` : null],
+    cancelled: [requestLabel(r), null],
+  }[r.status] ?? [requestLabel(r), null];
+  return `<div class="request-line" data-request-card="${esc(r.id)}" data-request-state="${esc(r.status)}"><i class="request-ripple" aria-hidden="true"></i><button type="button" class="request-line-text" data-request-open="${esc(r.id)}" title="${esc(r.instruction)}">${withGoal ? `<span class="request-line-goal">${esc(r.instruction)}</span>` : ''}${esc(text)}</button>${action ?? ''}${state.requestNotice?.id === r.id ? `<span class="${state.requestNotice.error ? 'err' : 'muted'}" role="status">${esc(state.requestNotice.message)}</span>` : ''}</div>`;
+}
+
 function requestCard(r, detailed = false) {
   const mine = ownRequest(r);
   const fileName = r.inputSnapshot?.name ?? '共享 PDF';
@@ -858,12 +874,13 @@ function requestCard(r, detailed = false) {
 }
 
 function myRequestsHtml() {
-  return `<section data-request-inbox aria-label="本人待接收请求">${requestInboxHtml()}</section><section data-saved-batches aria-label="已保存批次">${savedBatchesHtml()}</section><section data-request-recent>${recentRequestsHtml()}</section>`;
+  // With watch installed nobody copies requests by hand any more; keep those tools folded away.
+  return `<section data-request-recent>${recentRequestsHtml()}</section><details class="manual-requests"${state.manualOpen ? ' open' : ''}><summary>没装自动接活时：手动复制给 AI</summary><section data-request-inbox aria-label="本人待接收请求">${requestInboxHtml()}</section><section data-saved-batches aria-label="已保存批次">${savedBatchesHtml()}</section></details>`;
 }
 
 function recentRequestsHtml() {
-  const recent = requests().filter(r => ownRequest(r) && r.status !== 'pending');
-  return `<h3>最近请求</h3>${recent.length ? recent.map(r => requestCard(r)).join('') : '<p class="muted">从消息旁“交给我的 AI”开始。</p>'}`;
+  const recent = requests().filter(r => ownRequest(r));
+  return `<h3>交给 AI 的事</h3>${recent.length ? recent.map(r => requestLine(r, true)).join('') : '<p class="muted">在聊天里点一条消息，选“交给我的 AI”。</p>'}`;
 }
 
 function conversationRequestsHtml() {
@@ -986,7 +1003,7 @@ async function openRequestResult(id) {
     const {doc} = await api(`/api/docs/${encodeURIComponent(r.resultDocId)}?v=${Number(r.resultVersion)}`);
     if (!requestResultDialog) { requestResultDialog = document.createElement('dialog'); requestResultDialog.className = 'request-dialog request-result-dialog'; requestResultDialog.setAttribute('aria-label','AI 返回的共同笔记'); document.body.append(requestResultDialog); }
     requestDialog?.close();
-    requestResultDialog.innerHTML = `<header class="request-dialog-head"><h2>${esc(doc.title)}</h2><button class="btn icon-button" type="button" data-request-result-close aria-label="关闭结果">${icon('x')}</button></header><p class="row-m">${byline(doc.seatId)}<span>第 ${Number(doc.n)} 版</span></p><div class="body doc-body markdown">${markdownText(doc.body)}</div>${r.sourceSnapshot.attachment ? `<div class="request-result-source">${requestMessageSourceHtml(r.sourceSnapshot)}</div>` : ''}${docOriginHtml(doc.origin ?? {inputShareId:r.inputShareId,inputName:r.inputSnapshot?.name ?? null,sources:r.resultSources,requestId:r.id})}<button class="btn" type="button" data-request-return="${esc(id)}">${requestBackLabel(r)}</button>`;
+    requestResultDialog.innerHTML = `<header class="request-dialog-head"><h2>${esc(doc.title)}</h2><button class="btn icon-button" type="button" data-request-result-close aria-label="关闭结果">${icon('x')}</button></header><p class="row-m doc-by">${byline(doc.seatId)}</p><div class="body doc-body markdown">${markdownText(docBody(doc))}</div>${r.sourceSnapshot.attachment ? `<div class="request-result-source">${requestMessageSourceHtml(r.sourceSnapshot)}</div>` : ''}${docOriginHtml(doc.origin ?? {inputShareId:r.inputShareId,inputName:r.inputSnapshot?.name ?? null,sources:r.resultSources,requestId:r.id})}<button class="btn sm" type="button" data-request-return="${esc(id)}">回到聊天</button>`;
     requestResultDialog.showModal();
   } catch (error) { state.requestNotice = {id,error:true,message:error.message}; paintRequests(); }
 }
@@ -1013,6 +1030,9 @@ function webSourceLinks(sources = []) {
   }).join('');
 }
 
+// AIs often repeat the title as the first heading of the body; show it once.
+const docBody = doc => String(doc.body ?? '').replace(new RegExp(`^\\s*#{1,3}\\s*${doc.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\n`), '');
+
 function docOriginHtml(origin) {
   if (!origin) return '';
   const pdfSources = (origin.sources ?? []).filter(source => source.shareId);
@@ -1020,8 +1040,7 @@ function docOriginHtml(origin) {
   const pages = pdfSources.flatMap(source => source.pages ?? []);
   const file = fileId ? `<button class="request-source" type="button" data-request-file="${esc(fileId)}">${esc(origin.inputName ?? pdfSources[0]?.name ?? '共享 PDF')}${pages.length ? ` 第 ${pages.map(Number).join('、')} 页` : ''}</button>` : '';
   const links = webSourceLinks(origin.sources);
-  const back = origin.requestId ? `<button class="btn sm" type="button" data-request-open="${esc(origin.requestId)}">返回原请求</button>` : '';
-  return file || links || back ? `<div class="doc-origin">${file || links ? '<strong>来源</strong>' : ''}${file}${links}${back}</div>` : '';
+  return file || links ? `<div class="doc-origin"><strong>来源</strong>${file}${links}</div>` : '';
 }
 
 function returnToDiscussion(id) {
@@ -1064,7 +1083,7 @@ function threadHtml(peer) {
   return `<ol class="thread">${thread.map((w, i) => {
     const mine = w.from === d().me.owner, first = !joined(thread[i - 1], w);
     const head = !first ? '' : mine ? `<span class="row-m"><span>${time(w.createdAt)}</span></span>` : `${avatarHtml(w.from, seatById(w.seatId)?.kind === 'ai')}<span class="row-m">${byline(w.seatId)}<span>${time(w.createdAt)}</span></span>`;
-    return `<li class="${[mine && 'mine', first ? 'first' : 'cont', !joined(w, thread[i + 1]) && 'last'].filter(Boolean).join(' ')}" data-whisper-id="${esc(w.id)}">${head}${w.attachment ? chatAttachmentHtml(w) : `<p>${esc(w.body)}</p>`}<div class="message-request-action"><button class="btn sm" type="button" data-request-start="${esc(w.id)}">交给我的 AI</button></div><div class="message-requests">${requests().filter(r => r.sourceWhisperId === w.id).map(r => requestCard(r)).join('')}</div></li>`;
+    return `<li class="${[mine && 'mine', first ? 'first' : 'cont', !joined(w, thread[i + 1]) && 'last'].filter(Boolean).join(' ')}" data-whisper-id="${esc(w.id)}">${head}${w.attachment ? chatAttachmentHtml(w) : `<p>${esc(w.body)}</p>`}<div class="message-request-action"><button class="btn sm" type="button" data-request-start="${esc(w.id)}">交给我的 AI</button></div><div class="message-requests">${requests().filter(r => r.sourceWhisperId === w.id).map(r => requestLine(r)).join('')}</div></li>`;
   }).join('')}</ol>`;
 }
 
@@ -2053,3 +2072,5 @@ async function start() {
   }, 2000);
 }
 start();
+// Keep the manual-copy section open across repaints once someone opens it.
+document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-requests')) state.manualOpen = e.target.open; }, true);
