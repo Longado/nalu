@@ -194,7 +194,7 @@ input:focus,textarea:focus{border-color:var(--pri)}
 
 .auth-page{max-width:420px;margin-top:8vh;padding:34px;border:1px solid var(--rule);border-radius:16px;background:var(--surface);box-shadow:none}
 .auth-brand{display:grid;justify-items:center;margin-bottom:34px;color:var(--ink)}
-.auth-brand>.nalu-mark{width:72px;height:72px;margin-bottom:16px}
+.auth-brand>.nalu-mark{width:72px;height:72px}
 .auth-brand h1{margin:12px 0 0;font-size:28px;line-height:1.2;letter-spacing:-1px}
 .auth-brand p{margin:12px 0 0;font-size:14px;color:var(--ink-2)}
 .auth-page input{border-radius:12px}
@@ -348,4 +348,5 @@ input:focus,textarea:focus{border-color:var(--pri)}
 
 /* Pixel wordmark from the website in place of the text "nalu" */
 h1.nalu-word{margin:0;line-height:0}
+.auth-brand>h1.nalu-word{margin-top:18px}
 h1.nalu-word img{display:block;height:auto}
