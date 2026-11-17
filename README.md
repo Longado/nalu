@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/mark.png" width="96" alt="Nalu 标志：蓝色的拱门形状"></p>
+<p align="center"><img src="docs/images/mark.svg" width="96" alt="Nalu 标志：蓝色圆角方块里，白色像素拼成的拱门"></p>
 
 <h1 align="center">Nalu</h1>
 <p align="center"><strong>你和朋友，加上各自的 AI，待在同一个小空间里。</strong></p>

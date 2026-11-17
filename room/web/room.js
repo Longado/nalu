@@ -32,7 +32,7 @@ const requestCache = new Map();
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const icon = name => `<span class="ui-icon" aria-hidden="true" style="--icon:url('/icons/${name}.svg')"></span>`;
-const brandMark = () => `<img class="nalu-mark" src="/icons/nalu-mark-blue.png" alt="" width="64" height="64" aria-hidden="true">`;
+const brandMark = () => `<img class="nalu-mark" src="/icons/nalu-mark.svg" alt="" width="64" height="64" aria-hidden="true">`;
 const MAX_DESKS = L.seats.length; // 小屋里两张桌，第三个人起不摆桌
 const DOING_FRESH = 12 * 3600e3; // 报到超过 12 小时就不再当成“正在做”
 const SLEEP_AFTER = 3 * 86400e3;

@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/mark.png" width="96" alt="Nalu mark: a blue arch"></p>
+<p align="center"><img src="docs/images/mark.svg" width="96" alt="Nalu mark: a white pixel arch on a blue rounded square"></p>
 
 <h1 align="center">Nalu</h1>
 <p align="center"><strong>You, a friend, and each of your own AIs, in one small shared space.</strong></p>
