@@ -850,7 +850,7 @@ function requestLine(r, withGoal = false) {
     failed: [`没做成：${(r.errorMessage || '这次没完成').split(/[：:。]/)[0]}`, mine ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>` : null],
     cancelled: [requestLabel(r), null],
   }[r.status] ?? [requestLabel(r), null];
-  return `<div class="request-line" data-request-card="${esc(r.id)}" data-request-state="${esc(r.status)}"><i class="request-ripple" aria-hidden="true"></i><button type="button" class="request-line-text" data-request-open="${esc(r.id)}" title="${esc(r.instruction)}">${withGoal ? `<span class="request-line-goal">${esc(r.instruction)}</span>` : ''}${esc(text)}</button>${action ?? ''}${state.requestNotice?.id === r.id ? `<span class="${state.requestNotice.error ? 'err' : 'muted'}" role="status">${esc(state.requestNotice.message)}</span>` : ''}</div>`;
+  return `<div class="request-line" data-request-card="${esc(r.id)}" data-request-state="${esc(r.status)}"><button type="button" class="request-line-text" data-request-open="${esc(r.id)}" title="${esc(r.instruction)}">${withGoal ? `<span class="request-line-goal">${esc(r.instruction)}</span>` : ''}${esc(text)}</button>${action ?? ''}${state.requestNotice?.id === r.id ? `<span class="${state.requestNotice.error ? 'err' : 'muted'}" role="status">${esc(state.requestNotice.message)}</span>` : ''}</div>`;
 }
 
 function requestCard(r, detailed = false) {
@@ -892,7 +892,7 @@ const requestState = r => ({
 })[r.status] ?? requestLabel(r);
 const rowAction = r => r.status === 'failed' ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>`
   : r.status === 'needs_input' && !requestAnswered(r) ? `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>` : '';
-const requestRow = (r, sub) => `<li class="req-row" data-request-state="${esc(r.status)}"><i class="request-ripple" aria-hidden="true"></i><button type="button" class="req-main" ${r.status === 'done' ? 'data-request-result' : 'data-request-open'}="${esc(r.id)}"><span class="req-topic">${esc(requestTopic(r))}</span><span class="req-sub">${esc(sub)}</span></button>${rowAction(r)}</li>`;
+const requestRow = (r, sub) => `<li class="req-row" data-request-state="${esc(r.status)}"><button type="button" class="req-main" ${r.status === 'done' ? 'data-request-result' : 'data-request-open'}="${esc(r.id)}"><span class="req-topic">${esc(requestTopic(r))}</span><span class="req-sub">${esc(sub)}</span></button>${rowAction(r)}</li>`;
 function recentRequestsHtml() {
   const recent = requests().filter(r => ownRequest(r));
   if (!recent.length) return '<p class="muted">在聊天里点一条消息，选“交给我的 AI”。</p>';
