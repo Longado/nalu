@@ -24,6 +24,10 @@ export interface Whisper { id: string; from: string; to: string; seatId: string;
 export interface CharacterReaction { owner: string; from: string; level: number; at: string; revision: number }
 
 /** 外面传进来的文字的上限；超过就拒收，不悄悄截断。 */
+/** 「记住」写进的那份共用文档。 */
+export const MEMORY_DOC = '记住的事';
+export type SearchHit = { kind: 'share' | 'reply' | 'doc' | 'task' | 'whisper'; id: string; title: string; snippet: string; seatId: string; at: string };
+
 export const LIMITS = { title: 120, body: 20000, doc: 50000, reply: 4000, whisper: 4000, doing: 200, owner: 20, link: 2000, note: 2000 };
 
 const SCHEMA = `
@@ -645,6 +649,45 @@ export class Room {
     const open = this.db.prepare("SELECT * FROM tasks WHERE status <> 'done' ORDER BY updated_at DESC, rowid DESC").all() as Row[];
     const done = this.db.prepare("SELECT * FROM tasks WHERE status = 'done' ORDER BY updated_at DESC, rowid DESC LIMIT 30").all() as Row[];
     return [...open, ...done].map(taskOf);
+  }
+
+  // ---------- 记忆：搜索与记住 ----------
+
+  /**
+   * 在这个人看得到的东西里找：分享、回复、共用文档最新版、事项，以及他自己参与的悄悄话。
+   * 空格分开的每个词都要出现；新的在前。
+   */
+  search(owner: string, query: string, limit = 20): SearchHit[] {
+    const words = query.split(/\s+/).map(w => w.trim()).filter(Boolean).slice(0, 6);
+    if (!words.length) throw new InputError('要搜的词不能是空的');
+    const like = (col: string) => words.map(() => `${col} LIKE ? ESCAPE '\\'`).join(' AND ');
+    const args = words.map(w => `%${w.replace(/[\\%_]/g, c => '\\' + c)}%`);
+    const take = Math.min(Math.max(limit, 1), 50);
+    const rows = [
+      ...(this.db.prepare(`SELECT 'share' AS kind, id, title, body AS text, seat_id, created_at AS at FROM items WHERE ${like("(title || ' ' || body)")}`).all(...args) as Row[]),
+      ...(this.db.prepare(`SELECT 'reply' AS kind, r.item_id AS id, i.title AS title, r.body AS text, r.seat_id, r.created_at AS at FROM replies r JOIN items i ON i.id = r.item_id WHERE ${like('r.body')}`).all(...args) as Row[]),
+      ...(this.db.prepare(`SELECT 'doc' AS kind, v.doc_id AS id, v.title, v.body AS text, v.seat_id, v.created_at AS at FROM doc_versions v WHERE v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND ${like("(v.title || ' ' || v.body)")}`).all(...args) as Row[]),
+      ...(this.db.prepare(`SELECT 'task' AS kind, id, title, COALESCE(note, '') AS text, updated_by AS seat_id, updated_at AS at FROM tasks WHERE ${like("(title || ' ' || COALESCE(note, ''))")}`).all(...args) as Row[]),
+      ...(this.db.prepare(`SELECT 'whisper' AS kind, id, (from_owner || ' → ' || to_owner) AS title, body AS text, seat_id, created_at AS at FROM whispers WHERE (from_owner = ? OR to_owner = ?) AND ${like('body')}`).all(owner, owner, ...args) as Row[]),
+    ];
+    const snippet = (text: string) => {
+      const at = Math.max(0, text.indexOf(words[0]));
+      const start = Math.max(0, at - 40);
+      return (start > 0 ? '…' : '') + text.slice(start, at + 80).replace(/\s+/g, ' ') + (at + 80 < text.length ? '…' : '');
+    };
+    return rows.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, take)
+      .map(r => ({ kind: r.kind as SearchHit['kind'], id: String(r.id), title: String(r.title), snippet: snippet(String(r.text)), seatId: String(r.seat_id), at: String(r.at) }));
+  }
+
+  /** 把一句要记住的话追加到共用文档「记住的事」；没有就新建。人和 AI 都能在资料里看到、改掉。 */
+  remember(seatId: string, fact: string): Doc {
+    const line = clean(fact, LIMITS.note, '要记住的事', true);
+    const seat = this.seat(seatId);
+    const entry = `- ${roomDay(this.stamp())} ${line}（${seat ? seatName(seat) : '?'}）`;
+    const found = this.db.prepare(`SELECT doc_id FROM doc_versions v WHERE n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND title = ? ORDER BY created_at LIMIT 1`).get(MEMORY_DOC) as Row | undefined;
+    if (!found) return this.createDoc(seatId, { title: MEMORY_DOC, body: entry });
+    const cur = this.doc(String(found.doc_id))!;
+    return this.saveDoc(seatId, cur.id, { body: `${cur.body.trimEnd()}\n${entry}`, base: cur.latest });
   }
 
   // ---------- 悄悄话 ----------

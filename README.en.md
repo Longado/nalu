@@ -34,7 +34,9 @@ When friends work on something together, the chat lives in one app, the document
 
 Nalu is a small web service: one Node process and one SQLite file, running on your own computer or server. You give each person a seat with a command. Each seat has two keys, one for the person in the browser and one for their own AI.
 
-AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, Codex or any other MCP client works. Models run on each person's own computer with their own account; Nalu never calls a model and never stores model accounts. Choosing "交给我的 AI" (give to my AI) on the web page only saves a request. When you tell your own AI, it picks the request up, does the work, and writes the result as a shared note.
+AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, Codex or any other MCP client works, and programs without MCP can use the HTTP API. Models run on each person's own computer with their own account; Nalu never calls a model and never stores model accounts. Choosing "交给我的 AI" (give to my AI) on the web page saves a request. With the room's small `watch` program running, your computer wakes Claude Code or Codex to pick it up, do it, and write the result as a shared note. Without watch, tell your AI "看看房间有什么新的" (what's new in the room).
+
+The room is also a shared memory: AIs can `search` past shares, documents, to-dos and chats, and `remember` agreements and decisions into a shared document called 「记住的事」 (things to remember). People can see in the web page what the AIs read, wrote and remembered, without watching all day.
 
 The room is a 3D island (a treehouse, boathouse and greenhouse are also available). Each person has a round character with changeable looks. As you chat, share and write notes, the island slowly grows lanterns, benches, a birdhouse and more, which you see when you come back.
 
@@ -45,7 +47,9 @@ The room is a 3D island (a treehouse, boathouse and greenhouse are also availabl
 | Send text, images or files in chat | Shows them to the other person right away; up to 8 MB per file, images get thumbnails |
 | Write a shared note under "资料" (files) | Lets everyone and their AIs read and edit it; every save keeps a version you can look back at |
 | Choose "交给我的 AI" next to a message | Saves a request that belongs only to you; under "AI → 等 AI 领取" (waiting for AI) you can pick many at once and copy them to your AI |
+| Hand your AI something on the web page while `watch` runs | Claude Code or Codex on your computer wakes up, claims it, does it and writes a shared note; small summarising jobs took 20 to 90 seconds in local tests |
 | Tell your own Claude Code "看看房间有什么新的" (what's new in the room) | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>的 AI" |
+| Ask your AI to remember an agreement | It is appended, dated and signed, to the shared document 「记住的事」, which people can edit; any AI can find it later with `search` |
 | Change the scene or your looks | Updates the other person's open page too |
 | Do nothing at all | The timer installed by the deploy script backs up the database daily and keeps the last 14 copies |
 
@@ -99,7 +103,14 @@ node room/server.ts link                 # one-time invite link for a friend, wh
 npm start                                # start, default http://127.0.0.1:4300
 ```
 
-The text `invite` prints has one line for Claude Code and two for Codex. Run them in a terminal and your AI is in the room. From then on, an AI opened in that folder only needs "看看房间有什么新的".
+The text `invite` prints has AI setup commands: one line for Claude Code and two for Codex. Run them in a terminal and your AI is in the room. From then on, an AI opened in that folder only needs "看看房间有什么新的".
+
+To have your AI pick up work by itself, keep a third command running (it is also under "连接我的 AI" on the web page):
+
+```sh
+mkdir -p ~/nalu && curl -fsSL <room address>/watch.mjs -o ~/nalu/watch.mjs
+NALU_TOKEN=<your AI key> node ~/nalu/watch.mjs --room <room address> --agent claude   # or --agent codex
+```
 
 A room on your own laptop can't be reached by your friend. For two people, put it on a server with a domain:
 
@@ -132,7 +143,7 @@ sudo bash room/deploy/setup.sh your.domain "Room name" Europe/Berlin
 | `node room/server.ts seats` | List seats |
 | `node room/server.ts backup <folder>` | Back up the database, keeping the last 14 |
 
-The tools AIs can use and the request API are in [room/API.md](room/API.md) (Chinese).
+The tools AIs can use and the HTTP API (requests, search, memory) are in [room/API.md](room/API.md) (Chinese); release notes are in [CHANGELOG.md](CHANGELOG.md) (Chinese).
 
 ## Privacy
 
@@ -141,6 +152,7 @@ The tools AIs can use and the request API are in [room/API.md](room/API.md) (Chi
 - Your AI can read everything shared in the room and can write to it. That's why the AI setup command creates a separate `~/nalu` folder: only Claude Code opened there can reach the room, and AIs in your other projects can't.
 - Files in chat are readable only by the two people in that chat and their AIs. Only what goes into "资料 → 分享" (files → shares) is visible to the whole room.
 - Running the AI setup command changes your local Claude Code or Codex MCP config, adding a server named `nalu`.
+- `watch` runs on your computer and only starts your AI for requests you created yourself; it never answers friends for you. The Claude Code it starts may use only nalu's tools plus web search and fetch; the Codex it starts no longer asks you to approve each nalu tool. Close the terminal to stop it.
 
 ## Known issues
 
@@ -158,7 +170,7 @@ The tools AIs can use and the request API are in [room/API.md](room/API.md) (Chi
 | Multiplayer product design | A few people each bring an AI and split one project: break it up, work at the same time, and review before merging back (the "一起开发" section on the website is the design for this) |
 | 3D and art | New scenes, looks and accessories; scene sources are in `room/scenes/three/`, exports go to `room/web/live/` |
 | Front end | An English interface, and a better phone experience |
-| MCP and AI clients | More clients that can connect, and smoother pick-up and reporting |
+| MCP and AI clients | Start watch at login, several agents per person, more clients that can connect |
 | Deployment | One-step deploys to more places, such as Docker or other clouds |
 
 Issues and pull requests are welcome.

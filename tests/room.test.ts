@@ -94,7 +94,7 @@ test('分享：对方的 AI 读得到，自己的不算新；读过就不再算�
   const miaAi = await agent(mia.ai), wangAi = await agent(wang.ai);
 
   const tools = (await wangAi.client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['acknowledge_request_cancel', 'add_task', 'ask_request', 'check_in', 'claim_request', 'complete_request', 'get_request', 'get_request_batch', 'get_share', 'list_request_batches', 'list_requests', 'read_chat_file', 'read_doc', 'read_file', 'read_request_context', 'read_room', 'read_whispers', 'reply', 'report_request', 'resume_request', 'share', 'update_task', 'whisper', 'write_doc']);
+  assert.deepEqual(tools, ['acknowledge_request_cancel', 'add_task', 'ask_request', 'check_in', 'claim_request', 'complete_request', 'get_request', 'get_request_batch', 'get_share', 'list_request_batches', 'list_requests', 'read_chat_file', 'read_doc', 'read_file', 'read_request_context', 'read_room', 'read_whispers', 'remember', 'reply', 'report_request', 'resume_request', 'search', 'share', 'update_task', 'whisper', 'write_doc']);
 
   const id = (await miaAi.call('share', { title: '果蝇连接图读法', body: '先看输入层，再看输出层。' })).text.match(/\[(\w+)\]/)![1];
   assert.match((await miaAi.call('read_room')).text, /没有新的/);
@@ -375,4 +375,41 @@ test('小岛会长：做完 10 件结果子、文档存到 20 版长蘑菇、两
     now += 86_400_000;
   }
   assert.ok(room.growth().some((g) => g.key === 'campfire'));
+});
+
+test('记忆：search 只在自己看得到的东西里找，remember 记进共用文档「记住的事」并逐条追加', async (t) => {
+  const { room, agent } = await setup(t);
+  const mia = room.invite('Mia'), wang = room.invite('小王'); room.invite('阿遥');
+  const miaAi = await agent(mia.ai), wangAi = await agent(wang.ai);
+  const miaSeat = room.seatByToken(mia.human)!;
+  room.share(miaSeat.id, { title: '周六的计划', body: '去看设计展，下午三点在门口见' });
+  room.whisper(miaSeat.id, '阿遥', '设计展的票我买好了');
+  const found = (await wangAi.call('search', { query: '设计展' })).text;
+  assert.match(found, /分享「周六的计划」Mia/);
+  assert.doesNotMatch(found, /票我买好了/, '别人之间的悄悄话搜不到');
+  assert.match((await miaAi.call('search', { query: '设计展 票' })).text, /悄悄话「Mia → 阿遥」/);
+  assert.match((await miaAi.call('search', { query: '火星' })).text, /没找到/);
+  assert.match((await miaAi.call('remember', { fact: '周六下午三点在设计展门口见' })).text, /记住的事.*第 1 版/);
+  assert.match((await wangAi.call('remember', { fact: '小王对花粉过敏，别约公园' })).text, /第 2 版/);
+  const memory = room.docs().filter(d => d.title === '记住的事');
+  assert.equal(memory.length, 1);
+  const body = room.doc(memory[0].id)!.body;
+  assert.match(body, /周六下午三点在设计展门口见（Mia 的 AI）\n- .* 小王对花粉过敏，别约公园（小王的 AI）$/);
+});
+
+test('委托：AI 领取时可以不给 claim_id，房间生成并告诉它；回报不给 operation_id 也行', async (t) => {
+  const { room, agent } = await setup(t);
+  const mia = room.invite('Mia'); room.invite('小王');
+  const miaAi = await agent(mia.ai);
+  const me = room.seatByToken(mia.human)!;
+  const { RequestStore } = await import('../room/requests.ts');
+  const w = room.whisper(me.id, '小王', '帮我列一下周六要带的东西');
+  const r = new RequestStore(room).create(me, { clientRequestId: crypto.randomUUID(), sourceWhisperId: w.id, instruction: '列一份周六要带的东西', outputScope: 'room_new_doc' });
+  const claimed = await miaAi.call('claim_request', { request_id: r.id, expected_attempt: 1, client_label: 'test' });
+  assert.equal(claimed.isError, false, claimed.text);
+  const claimId = claimed.text.match(/^claim_id=([0-9a-f-]{36})/)![1];
+  const progress = await miaAi.call('report_request', { request_id: r.id, attempt: 1, claim_id: claimId, kind: 'progress', message: '在列了' });
+  assert.equal(progress.isError, false, progress.text);
+  const done = await miaAi.call('complete_request', { request_id: r.id, attempt: 1, claim_id: claimId, title: '周六要带的东西', body: '- 水\n- 票', summary: '列好了', sources: [] });
+  assert.equal(done.isError, false, done.text);
 });
