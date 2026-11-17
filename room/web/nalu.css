@@ -338,3 +338,10 @@ input:focus,textarea:focus{border-color:var(--pri)}
 .channel-panel .chat-head .chat-person{flex:1}
 .channel-panel .chat-head .row-m{margin:2px 0 0;padding:0}
 .list-scope{display:flex;align-items:center;gap:8px;margin-right:auto;font-weight:600}
+
+/* My AI connections in the account dialog */
+.my-ais{list-style:none;margin:8px 0 12px;padding:0}
+.my-ais li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line,#e5e7eb)}
+.my-ais li:last-child{border-bottom:0}
+.my-ais li>span{display:flex;flex-direction:column;gap:2px}
+.my-ais small{color:var(--muted,#6b7280);font-size:12px}

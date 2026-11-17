@@ -76,6 +76,9 @@ const time = (iso) => new Date(iso).toDateString() === new Date().toDateString()
 const d = () => state.data;
 const ownerIndex = (owner) => Math.max(0, d().people.indexOf(owner));
 const tone = (owner) => TONES[ownerIndex(owner) % TONES.length];
+// 一个人可以连好几个 AI；对外按人算，用最近来过的那个代表他的 AI。
+const aisOf = (owner, seats = d().seats) => seats.filter(s => s.kind === 'ai' && s.owner === owner).sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
+const aiPerOwner = () => [...new Set(d().seats.filter(s => s.kind === 'ai').map(s => s.owner))].map(o => aisOf(o)[0]);
 const seatById = (id) => d().seats.find((s) => s.id === id) ?? d().authors?.find((s) => s.id === id);
 const ownerName = owner => {
   const person = d().seats.find(s => s.owner === owner && s.kind === 'human') ?? d().authors?.find(s => s.owner === owner && s.kind === 'human');
@@ -131,7 +134,7 @@ function startCompanionAnimation() {
 
 function desks() {
   const now = Date.now();
-  return d().seats.filter((s) => s.kind === 'ai')
+  return aiPerOwner()
     .sort((a, b) => ownerIndex(a.owner) - ownerIndex(b.owner))
     .map((s) => {
       const doing = s.doing && now - Date.parse(s.doingAt) < DOING_FRESH ? s.doing : null;
@@ -285,7 +288,7 @@ function sidebarHtml() {
 }
 
 function aiListHtml() {
-  return d().seats.filter(s => s.kind === 'ai').map(s => `<button type="button" class="im-ai-person" data-ai-owner="${esc(s.owner)}">${avatarHtml(s.owner, true)}<span><strong>${esc(ownerName(s.owner))}的 AI</strong><small>${s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</small></span></button>`).join('');
+  return aiPerOwner().map(s => `<button type="button" class="im-ai-person" data-ai-owner="${esc(s.owner)}">${avatarHtml(s.owner, true)}<span><strong>${esc(ownerName(s.owner))}的 AI</strong><small>${s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</small></span></button>`).join('');
 }
 
 function aiViewHtml() {
@@ -293,7 +296,7 @@ function aiViewHtml() {
 }
 
 function aiSeatsHtml() {
-  return d().seats.filter(s => s.kind === 'ai').map(s => `<article class="ai-seat" data-ai-seat="${esc(s.owner)}">${avatarHtml(s.owner, true)}<div><h3>${esc(ownerName(s.owner))}的 AI</h3><p>${s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</p><small>${s.owner === d().me.owner ? '由你交办' : `由${esc(ownerName(s.owner))}交办`}</small></div></article>`).join('');
+  return aiPerOwner().map(s => `<article class="ai-seat" data-ai-seat="${esc(s.owner)}">${avatarHtml(s.owner, true)}<div><h3>${esc(ownerName(s.owner))}的 AI</h3><p>${s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</p><small>${s.owner === d().me.owner ? '由你交办' : `由${esc(ownerName(s.owner))}交办`}</small></div></article>`).join('');
 }
 
 function updateAIView() {
@@ -580,7 +583,7 @@ const REQUEST_STATUS = { pending: '待接收', working: '处理中', needs_input
 // watch asks the room every 20 seconds with the AI key, so an AI seen in the last two minutes will pick the request up by itself.
 const pendingNote = (r, mine) => {
   if (!mine) return '等对方的 AI 领取。';
-  const seen = seatById(r.targetAiSeatId)?.lastSeen;
+  const target = seatById(r.targetAiSeatId), seen = target ? aisOf(target.owner)[0]?.lastSeen : null;
   if (seen && Date.now() - Date.parse(seen) < 2 * 60_000) return '你的 AI 在线，马上会领取。';
   return `你的 AI 现在不在线${seen ? `（最近 ${time(seen)}）` : ''}。电脑开着并装了自动接活就会自己做；也可以在 AI 里说一句“看看房间有什么新的”。`;
 };
@@ -1299,9 +1302,22 @@ function showAccount() {
   const hasPassword = d().account.hasPassword;
   const dialog = document.createElement('dialog');
   dialog.className = 'account-dialog identity-dialog'; dialog.setAttribute('aria-label', '我的身份');
-  dialog.innerHTML = `<header><h2>我的身份</h2><button class="btn icon-button" type="button" data-close-account aria-label="关闭我的身份">${icon('x')}</button></header><div data-account-content><section class="identity-section identity-account">${loginNameHtml(d().me.owner)}<form class="compose" data-form="profile"><label>昵称<input name="displayName" value="${esc(d().me.displayName || d().me.owner)}" maxlength="20" required autocomplete="nickname"></label><p class="muted">房间中的称呼和你的 AI 署名会一起更新，消息与资料仍属于原来的身份。</p><p class="err" role="alert" hidden></p><p class="identity-saved" data-profile-status role="status" hidden>昵称已保存。</p><button class="btn" type="submit">保存昵称</button></form></section><section class="identity-section identity-security"><h3>密码与恢复</h3><div data-account-security><p class="muted">${hasPassword ? '用上方登录名和密码回到同一身份。' : '为当前身份设置密码，以后换浏览器也可以登录。原来的消息、资料和 AI 连接都会保留。'}</p><form class="compose" data-form="password">${hasPassword ? '<label>原密码<input name="currentPassword" type="password" maxlength="128" required autocomplete="current-password"></label>' : ''}${newPasswordFields(hasPassword ? '新密码' : '设置密码')}<p class="muted">${hasPassword ? '修改后，其他浏览器需用新密码重新登录。' : '设置后，用固定登录名和密码登录。'}当前浏览器会继续登录。恢复码将在成功后显示一次。</p><p class="err" role="alert" hidden></p><button class="btn pri" type="submit">${hasPassword ? '修改密码' : '设置密码'}</button></form></div></section><section class="identity-section identity-notify"><h3>手机提醒</h3><form class="compose" data-form="notify"><label>ntfy 地址<input name="url" type="url" value="${esc(d().account.notifyUrl ?? '')}" maxlength="300" placeholder="https://ntfy.sh/起一个别人猜不到的名字" autocomplete="off"></label><p class="muted">手机装 ntfy，订阅同一个地址。网页没开着时有人给你发消息，或你的 AI 做完、在问你、没做成，会推到手机上；提醒里有谁、什么事，AI 做完时附一句结果，这些会经过这个 ntfy 服务器。留空就不发。</p><p class="err" role="alert" hidden></p><p class="identity-saved" data-notify-status role="status" hidden></p><button class="btn" type="submit">保存并发一条试试</button></form></section><section class="identity-section identity-ai"><h3>我的 AI</h3><p class="muted">AI 归属于这个固定身份，修改昵称不会新建席位或更换钥匙。</p><button class="btn" type="button" data-identity-connect>连接我的 AI</button><div data-identity-ai hidden></div></section><div class="account-signout"><button class="btn" type="button" data-logout>退出登录</button><p class="err" role="alert" hidden></p></div></div>`;
+  dialog.innerHTML = `<header><h2>我的身份</h2><button class="btn icon-button" type="button" data-close-account aria-label="关闭我的身份">${icon('x')}</button></header><div data-account-content><section class="identity-section identity-account">${loginNameHtml(d().me.owner)}<form class="compose" data-form="profile"><label>昵称<input name="displayName" value="${esc(d().me.displayName || d().me.owner)}" maxlength="20" required autocomplete="nickname"></label><p class="muted">房间中的称呼和你的 AI 署名会一起更新，消息与资料仍属于原来的身份。</p><p class="err" role="alert" hidden></p><p class="identity-saved" data-profile-status role="status" hidden>昵称已保存。</p><button class="btn" type="submit">保存昵称</button></form></section><section class="identity-section identity-security"><h3>密码与恢复</h3><div data-account-security><p class="muted">${hasPassword ? '用上方登录名和密码回到同一身份。' : '为当前身份设置密码，以后换浏览器也可以登录。原来的消息、资料和 AI 连接都会保留。'}</p><form class="compose" data-form="password">${hasPassword ? '<label>原密码<input name="currentPassword" type="password" maxlength="128" required autocomplete="current-password"></label>' : ''}${newPasswordFields(hasPassword ? '新密码' : '设置密码')}<p class="muted">${hasPassword ? '修改后，其他浏览器需用新密码重新登录。' : '设置后，用固定登录名和密码登录。'}当前浏览器会继续登录。恢复码将在成功后显示一次。</p><p class="err" role="alert" hidden></p><button class="btn pri" type="submit">${hasPassword ? '修改密码' : '设置密码'}</button></form></div></section><section class="identity-section identity-notify"><h3>手机提醒</h3><form class="compose" data-form="notify"><label>ntfy 地址<input name="url" type="url" value="${esc(d().account.notifyUrl ?? '')}" maxlength="300" placeholder="https://ntfy.sh/起一个别人猜不到的名字" autocomplete="off"></label><p class="muted">手机装 ntfy，订阅同一个地址。网页没开着时有人给你发消息，或你的 AI 做完、在问你、没做成，会推到手机上；提醒里有谁、什么事，AI 做完时附一句结果，这些会经过这个 ntfy 服务器。留空就不发。</p><p class="err" role="alert" hidden></p><p class="identity-saved" data-notify-status role="status" hidden></p><button class="btn" type="submit">保存并发一条试试</button></form></section><section class="identity-section identity-ai"><h3>我的 AI</h3><ul class="my-ais" data-my-ais>${myAisHtml()}</ul><button class="btn" type="button" data-identity-connect>${aisOf(d().me.owner).length ? '再连一个 AI' : '连接我的 AI'}</button><div data-identity-ai hidden></div></section><div class="account-signout"><button class="btn" type="button" data-logout>退出登录</button><p class="err" role="alert" hidden></p></div></div>`;
   dialog.addEventListener('close', () => { if (!dialog.querySelector('[data-identity-ai]').hidden) { state.connect = null; updateAIView(); } dialog.remove(); app.querySelector('[data-me]')?.focus({ preventScroll: true }); });
   app.append(dialog); dialog.showModal();
+}
+
+function myAisHtml() {
+  const mine = aisOf(d().me.owner);
+  if (!mine.length) return '<li class="muted">还没有连 AI</li>';
+  return mine.map(s => `<li><span><strong>${esc(s.label || 'AI')}</strong><small>${s.lastSeen ? `最近 ${time(s.lastSeen)}` : '还没连上'}</small></span><button class="btn sm" type="button" data-ai-disconnect="${esc(s.id)}">断开</button></li>`).join('');
+}
+
+function refreshMyAis() {
+  const list = document.querySelector('[data-my-ais]');
+  if (list) list.innerHTML = myAisHtml();
+  const btn = document.querySelector('[data-identity-connect]');
+  if (btn) btn.textContent = aisOf(d().me.owner).length ? '再连一个 AI' : '连接我的 AI';
 }
 
 function updateIdentityAI() {
@@ -1315,7 +1331,7 @@ function connectPane() {
   if (state.connect === 'ask') {
     return `<article class="reader">
       <h2>连接我的 AI</h2>
-      <p>生成一把新的 AI 钥匙和连接命令。之前连过的 AI 会断开，用新命令再连一次。</p>
+      <p>${aisOf(d().me.owner).length ? '再给一个 AI 生成连接命令，已经连着的不受影响。' : '生成连接命令，在你电脑上的 Claude Code 或 Codex 里运行。'}</p>
       <div class="acts"><button class="btn pri" type="button" data-genkey>生成连接命令</button><button class="btn" type="button" data-cancel>取消</button></div>
     </article>`;
   }
@@ -1349,10 +1365,10 @@ function watchAi() {
     const boxes = document.querySelectorAll('[data-aiwait]');
     if (!boxes.length) return clearInterval(aiWatch);
     const r = await api('/api/room').catch(() => null);
-    const ai = r?.seats.find((s) => s.owner === r.me.owner && s.kind === 'ai');
     if (!r) return;
+    const ai = aisOf(r.me.owner, r.seats)[0];
     if (base === undefined) { base = ai?.lastSeen ?? null; return; }
-    if (ai?.lastSeen && ai.lastSeen !== base) { for (const box of boxes) { box.textContent = `你的 AI 到了（${time(ai.lastSeen)}）。`; box.classList.add('ok'); } clearInterval(aiWatch); }
+    if (ai?.lastSeen && ai.lastSeen !== base) { for (const box of boxes) { box.textContent = `你的 AI 到了（${time(ai.lastSeen)}）。`; box.classList.add('ok'); } clearInterval(aiWatch); await load(); refreshMyAis(); }
   };
   tick();
   aiWatch = setInterval(tick, 3000);
@@ -1959,6 +1975,8 @@ document.addEventListener('click', async (e) => {
     return render();
   }
   if (el('[data-connect]')) { if (!state.connect) { state.connect = 'ask'; updateAIView(); } changeSection('ai'); app.querySelector('[data-ai-connect-content]')?.scrollIntoView({block:'nearest'}); return; }
+  const off = el('[data-ai-disconnect]');
+  if (off) { await post(`/api/ai-connections/${encodeURIComponent(off.dataset.aiDisconnect)}/disconnect`, {}); await load(); refreshMyAis(); return; }
   if (el('[data-genkey]')) { state.connect = (await post('/api/ai-key', {})).ai; updateAIView(); updateIdentityAI(); return watchAi(); }
   if (el('[data-cancel]')) {
     if (state.section === 'ai' && state.connect) { state.connect = null; updateAIView(); return; }
