@@ -288,7 +288,7 @@ function aiListHtml() {
 }
 
 function aiViewHtml() {
-  return `<section class="ai-view" aria-label="AI 接入与状态" hidden><header class="view-head"><h2>我的 AI</h2><button class="btn" type="button" data-connect>连接我的 AI</button></header><div class="ai-content"><div class="ai-seats">${aiSeatsHtml()}</div><section class="ai-connection" data-ai-connect-content ${state.connect ? '' : 'hidden'}>${state.connect ? connectPane() : ''}</section><p class="ai-boundary">装了自动接活，交给 AI 的事会在你电脑上自己做完，结果回到聊天里。</p><section class="request-list" data-ai-requests aria-label="我的 AI 请求">${myRequestsHtml()}</section></div></section>`;
+  return `<section class="ai-view" aria-label="AI 接入与状态" hidden><header class="view-head"><h2>我的 AI</h2><button class="btn" type="button" data-connect>连接我的 AI</button></header><div class="ai-content"><div class="ai-seats">${aiSeatsHtml()}</div><section class="ai-connection" data-ai-connect-content ${state.connect ? '' : 'hidden'}>${state.connect ? connectPane() : ''}</section><section class="request-list" data-ai-requests aria-label="我的 AI 请求">${myRequestsHtml()}</section></div></section>`;
 }
 
 function aiSeatsHtml() {
@@ -878,9 +878,29 @@ function myRequestsHtml() {
   return `<section data-request-recent>${recentRequestsHtml()}</section><details class="manual-requests"${state.manualOpen ? ' open' : ''}><summary>没装自动接活时：手动复制给 AI</summary><section data-request-inbox aria-label="本人待接收请求">${requestInboxHtml()}</section><section data-saved-batches aria-label="已保存批次">${savedBatchesHtml()}</section></details>`;
 }
 
+// What a request is about, in a few words: the note it produced, or the start of what was asked.
+const requestTopic = r => {
+  const doc = r.status === 'done' && r.resultDocId ? d().docs.find(x => x.id === r.resultDocId)?.title : null;
+  if (doc) return doc;
+  const first = r.instruction.split(/[。！？\n]/)[0];
+  return first.length > 36 ? `${first.slice(0, 34)}…` : first;
+};
+const requestState = r => ({
+  pending: pendingNote(r, true).split('。')[0], working: '正在做', cancel_requested: '正在停下',
+  needs_input: requestAnswered(r) ? '已回答，正在接着做' : `在问你：${questionText(r)}`,
+  done: '做好了', failed: (r.errorMessage || '这次没完成').split(/[：:。]/)[0], cancelled: requestLabel(r),
+})[r.status] ?? requestLabel(r);
+const rowAction = r => r.status === 'failed' ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>`
+  : r.status === 'needs_input' && !requestAnswered(r) ? `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>` : '';
+const requestRow = (r, sub) => `<li class="req-row" data-request-state="${esc(r.status)}"><i class="request-ripple" aria-hidden="true"></i><button type="button" class="req-main" ${r.status === 'done' ? 'data-request-result' : 'data-request-open'}="${esc(r.id)}"><span class="req-topic">${esc(requestTopic(r))}</span><span class="req-sub">${esc(sub)}</span></button>${rowAction(r)}</li>`;
 function recentRequestsHtml() {
   const recent = requests().filter(r => ownRequest(r));
-  return `<h3>交给 AI 的事</h3>${recent.length ? recent.map(r => requestLine(r, true)).join('') : '<p class="muted">在聊天里点一条消息，选“交给我的 AI”。</p>'}`;
+  if (!recent.length) return '<p class="muted">在聊天里点一条消息，选“交给我的 AI”。</p>';
+  const needsYou = r => r.status === 'failed' || (r.status === 'needs_input' && !requestAnswered(r));
+  const moving = r => ['pending', 'working', 'cancel_requested'].includes(r.status) || (r.status === 'needs_input' && requestAnswered(r));
+  // Three columns by what the person has to do: act now, wait, or read. Stopped ones sit under the finished ones.
+  const columns = [['要你处理', recent.filter(needsYou)], ['进行中', recent.filter(moving)], ['做好了', [...recent.filter(r => r.status === 'done'), ...recent.filter(r => r.status === 'cancelled')]]];
+  return `<div class="req-columns">${columns.map(([title, list]) => `<section class="req-col"><h3 class="req-h">${title}<span>${list.length || ''}</span></h3>${list.length ? `<ul class="req-list">${list.map(r => requestRow(r, r.status === 'done' ? time(r.finishedAt ?? r.updatedAt) : requestState(r))).join('')}</ul>` : '<p class="req-empty">没有</p>'}</section>`).join('')}</div>`;
 }
 
 function conversationRequestsHtml() {
