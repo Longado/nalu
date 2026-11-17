@@ -13,7 +13,10 @@ export const SEAT_KINDS: SeatKind[] = ['human', 'ai'];
 export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
 export interface Item { id: string; seatId: string; title: string; body: string; link: string | null; createdAt: string; replies: number; attachment?: Attachment }
 export interface Reply { id: string; itemId: string; seatId: string; body: string; createdAt: string }
-export interface DocMeta { id: string; title: string; n: number; seatId: string; updatedAt: string; createdAt: string }
+export interface DocMeta { id: string; title: string; n: number; seatId: string; updatedAt: string; createdAt: string; projectId: string | null }
+export interface Channel { id: string; projectId: string; name: string; createdAt: string; archivedAt: string | null; messages: number; lastAt: string | null }
+export interface Project { id: string; name: string; createdBy: string; createdAt: string; archivedAt: string | null; channels: Channel[] }
+export interface ChannelMessage { id: string; channelId: string; seatId: string; body: string; createdAt: string }
 export interface Doc extends DocMeta { body: string; latest: number; versions: { n: number; seatId: string; createdAt: string }[] }
 export type TaskStatus = 'todo' | 'doing' | 'done';
 export const TASK_STATUSES: TaskStatus[] = ['todo', 'doing', 'done'];
@@ -26,9 +29,9 @@ export interface CharacterReaction { owner: string; from: string; level: number;
 /** 外面传进来的文字的上限；超过就拒收，不悄悄截断。 */
 /** 「记住」写进的那份共用文档。 */
 export const MEMORY_DOC = '记住的事';
-export type SearchHit = { kind: 'share' | 'reply' | 'doc' | 'task' | 'whisper'; id: string; title: string; snippet: string; seatId: string; at: string };
+export type SearchHit = { kind: 'share' | 'reply' | 'doc' | 'task' | 'whisper' | 'message'; id: string; title: string; snippet: string; seatId: string; at: string };
 
-export const LIMITS = { title: 120, body: 20000, doc: 50000, reply: 4000, whisper: 4000, doing: 200, owner: 20, link: 2000, note: 2000 };
+export const LIMITS = { project: 40, channel: 30, title: 120, body: 20000, doc: 50000, reply: 4000, whisper: 4000, doing: 200, owner: 20, link: 2000, note: 2000 };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS seats (
@@ -124,6 +127,10 @@ CREATE TABLE IF NOT EXISTS character_appearance (
   headwear TEXT NOT NULL DEFAULT 'none', neckwear TEXT NOT NULL DEFAULT 'none', eyewear TEXT NOT NULL DEFAULT 'none', wear_color TEXT NOT NULL DEFAULT 'default'
 );
 CREATE TABLE IF NOT EXISTS room_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES seats(id), created_at TEXT NOT NULL, archived_at TEXT);
+CREATE TABLE IF NOT EXISTS channels (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), name TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES seats(id), created_at TEXT NOT NULL, archived_at TEXT);
+CREATE TABLE IF NOT EXISTS channel_messages (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES channels(id), seat_id TEXT NOT NULL REFERENCES seats(id), body TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS channel_messages_at ON channel_messages(channel_id, created_at);
 CREATE INDEX IF NOT EXISTS items_created ON items(created_at);
 CREATE INDEX IF NOT EXISTS replies_item ON replies(item_id, created_at);
 CREATE INDEX IF NOT EXISTS whispers_pair ON whispers(from_owner, to_owner, created_at);
@@ -188,7 +195,7 @@ const itemOf = (r: Row): Item => ({ id: r.id as string, seatId: r.seat_id as str
 const replyOf = (r: Row): Reply => ({ id: r.id as string, itemId: r.item_id as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string });
 const whisperOf = (r: Row): Whisper => ({ id: r.id as string, from: r.from_owner as string, to: r.to_owner as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string, ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
 const taskOf = (r: Row): Task => ({ id: r.id as string, title: r.title as string, note: r.note as string | null, status: r.status as TaskStatus, assignee: r.assignee as string | null, createdBy: r.created_by as string, createdAt: r.created_at as string, updatedBy: r.updated_by as string, updatedAt: r.updated_at as string });
-const docMetaOf = (r: Row): DocMeta => ({ id: r.id as string, title: r.title as string, n: Number(r.n), seatId: r.seat_id as string, updatedAt: r.updated_at as string, createdAt: r.created_at as string });
+const docMetaOf = (r: Row): DocMeta => ({ id: r.id as string, title: r.title as string, n: Number(r.n), seatId: r.seat_id as string, updatedAt: r.updated_at as string, createdAt: r.created_at as string, projectId: (r.project_id as string | null) ?? null });
 
 const ITEM_SELECT = 'SELECT i.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size, (SELECT COUNT(*) FROM replies WHERE item_id = i.id) AS replies FROM items i LEFT JOIN attachments a ON a.item_id = i.id';
 const WHISPER_SELECT = 'SELECT w.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size FROM whispers w LEFT JOIN whisper_attachments a ON a.whisper_id=w.id';
@@ -196,7 +203,7 @@ const WHISPER_SELECT = 'SELECT w.*, a.name AS file_name, a.mime AS file_mime, a.
 const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_display_name FROM seats s
   LEFT JOIN seats h ON h.owner=s.owner AND h.kind='human'`;
 // 每份文档的最新一版
-const DOC_SELECT = `SELECT d.id, d.created_at, v.n, v.title, v.seat_id, v.created_at AS updated_at FROM docs d
+const DOC_SELECT = `SELECT d.id, d.created_at, d.project_id, v.n, v.title, v.seat_id, v.created_at AS updated_at FROM docs d
   JOIN doc_versions v ON v.doc_id = d.id AND v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = d.id)`;
 
 /** Something a person should hear about even when the room page isn't open. Sent by the server's notifier. */
@@ -218,6 +225,8 @@ export class Room {
     const seatColumns = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
     if (!seatColumns.some(c => c.name === 'display_name')) this.db.exec('ALTER TABLE seats ADD COLUMN display_name TEXT');
     if (!seatColumns.some(c => c.name === 'notify_url')) this.db.exec('ALTER TABLE seats ADD COLUMN notify_url TEXT');
+    const docColumns = this.db.prepare('PRAGMA table_info(docs)').all() as { name: string }[];
+    if (!docColumns.some(c => c.name === 'project_id')) this.db.exec('ALTER TABLE docs ADD COLUMN project_id TEXT REFERENCES projects(id)');
     const columns = this.db.prepare('PRAGMA table_info(character_appearance)').all() as {name:string}[];
     if (!columns.some(c => c.name === 'model')) this.db.exec('ALTER TABLE character_appearance ADD COLUMN model TEXT');
     if (!columns.some(c => c.name === 'outfit')) this.db.exec("ALTER TABLE character_appearance ADD COLUMN outfit TEXT NOT NULL DEFAULT 'none'");
@@ -558,12 +567,13 @@ export class Room {
 
   // ---------- 共用文档 ----------
 
-  createDoc(seatId: string, input: { title: string; body: string }): Doc {
+  createDoc(seatId: string, input: { title: string; body: string; projectId?: string | null }): Doc {
     const id = shortId();
     const at = this.stamp();
     const title = clean(input.title, LIMITS.title, '文档标题', true);
     const body = this.docBody(input.body);
-    this.db.prepare('INSERT INTO docs (id, created_at) VALUES (?, ?)').run(id, at);
+    const projectId = input.projectId ? this.project(input.projectId).id : null;
+    this.db.prepare('INSERT INTO docs (id, created_at, project_id) VALUES (?, ?, ?)').run(id, at, projectId);
     this.db.prepare('INSERT INTO doc_versions (doc_id, n, title, body, seat_id, created_at) VALUES (?, 1, ?, ?, ?, ?)').run(id, title, body, seatId, at);
     this.touch(seatId);
     return this.doc(id)!;
@@ -600,8 +610,8 @@ export class Room {
     const want = n ?? versions[0].n;
     const v = this.db.prepare('SELECT * FROM doc_versions WHERE doc_id = ? AND n = ?').get(id, want) as Row | undefined;
     if (!v) return null;
-    const created = this.db.prepare('SELECT created_at FROM docs WHERE id = ?').get(id) as Row;
-    return { id, title: v.title as string, body: v.body as string, n: want, seatId: v.seat_id as string, updatedAt: v.created_at as string, createdAt: created.created_at as string, latest: versions[0].n, versions };
+    const created = this.db.prepare('SELECT created_at, project_id FROM docs WHERE id = ?').get(id) as Row;
+    return { id, title: v.title as string, body: v.body as string, n: want, seatId: v.seat_id as string, updatedAt: v.created_at as string, createdAt: created.created_at as string, projectId: (created.project_id as string | null) ?? null, latest: versions[0].n, versions };
   }
 
   // ---------- 共同事项 ----------
@@ -663,13 +673,19 @@ export class Room {
    * 在这个人看得到的东西里找：分享、回复、共用文档最新版、事项，以及他自己参与的悄悄话。
    * 空格分开的每个词都要出现；新的在前。
    */
-  search(owner: string, query: string, limit = 20): SearchHit[] {
+  search(owner: string, query: string, limit = 20, projectId: string | null = null): SearchHit[] {
     const words = query.split(/\s+/).map(w => w.trim()).filter(Boolean).slice(0, 6);
     if (!words.length) throw new InputError('要搜的词不能是空的');
     const like = (col: string) => words.map(() => `${col} LIKE ? ESCAPE '\\'`).join(' AND ');
     const args = words.map(w => `%${w.replace(/[\\%_]/g, c => '\\' + c)}%`);
     const take = Math.min(Math.max(limit, 1), 50);
-    const rows = [
+    if (projectId) this.project(projectId);
+    // Inside a project only that project's notes and channel talk count, so work on one thing never pulls in another.
+    const rows = projectId ? [
+      ...(this.db.prepare(`SELECT 'doc' AS kind, v.doc_id AS id, v.title, v.body AS text, v.seat_id, v.created_at AS at FROM doc_versions v JOIN docs d ON d.id = v.doc_id WHERE d.project_id = ? AND v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND ${like("(v.title || ' ' || v.body)")}`).all(projectId, ...args) as Row[]),
+      ...(this.db.prepare(`SELECT 'message' AS kind, m.id, ('#' || c.name) AS title, m.body AS text, m.seat_id, m.created_at AS at FROM channel_messages m JOIN channels c ON c.id = m.channel_id WHERE c.project_id = ? AND ${like('m.body')}`).all(projectId, ...args) as Row[]),
+    ] : [
+      ...(this.db.prepare(`SELECT 'message' AS kind, m.id, ('#' || c.name) AS title, m.body AS text, m.seat_id, m.created_at AS at FROM channel_messages m JOIN channels c ON c.id = m.channel_id WHERE ${like('m.body')}`).all(...args) as Row[]),
       ...(this.db.prepare(`SELECT 'share' AS kind, id, title, body AS text, seat_id, created_at AS at FROM items WHERE ${like("(title || ' ' || body)")}`).all(...args) as Row[]),
       ...(this.db.prepare(`SELECT 'reply' AS kind, r.item_id AS id, i.title AS title, r.body AS text, r.seat_id, r.created_at AS at FROM replies r JOIN items i ON i.id = r.item_id WHERE ${like('r.body')}`).all(...args) as Row[]),
       ...(this.db.prepare(`SELECT 'doc' AS kind, v.doc_id AS id, v.title, v.body AS text, v.seat_id, v.created_at AS at FROM doc_versions v WHERE v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND ${like("(v.title || ' ' || v.body)")}`).all(...args) as Row[]),
@@ -686,23 +702,88 @@ export class Room {
   }
 
   /** 把一句要记住的话追加到共用文档「记住的事」；没有就新建。人和 AI 都能在资料里看到、改掉。 */
-  private memoryDoc(): Doc | null {
-    const found = this.db.prepare(`SELECT doc_id FROM doc_versions v WHERE n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND title = ? ORDER BY created_at LIMIT 1`).get(MEMORY_DOC) as Row | undefined;
+  // The room has one 「记住的事」 and each project has its own.
+  private memoryDoc(projectId: string | null = null): Doc | null {
+    const found = this.db.prepare(`SELECT v.doc_id FROM doc_versions v JOIN docs d ON d.id = v.doc_id WHERE v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND v.title = ? AND d.project_id IS ? ORDER BY v.created_at LIMIT 1`).get(MEMORY_DOC, projectId) as Row | undefined;
     return found ? this.doc(String(found.doc_id)) : null;
   }
-  /** The newest part of 「记住的事」, handed to an AI together with each request so it doesn't have to think of searching. */
-  memoryText(max = 4000): string | null {
-    const body = this.memoryDoc()?.body.trim();
-    return body ? body.slice(-max) : null;
+  /** The newest part of 「记住的事」 (the project's first, then the room's), handed to an AI with each request so it doesn't have to think of searching. */
+  memoryText(projectId: string | null = null, max = 4000): string | null {
+    const parts = [projectId ? this.memoryDoc(projectId)?.body.trim() : null, this.memoryDoc(null)?.body.trim()];
+    const [project, room] = parts.map(b => b ? b.slice(-max) : null);
+    if (!project && !room) return null;
+    return [project && `本项目：\n${project}`, room && `${project ? '房间共用：\n' : ''}${room}`].filter(Boolean).join('\n\n');
   }
 
-  remember(seatId: string, fact: string): Doc {
+  remember(seatId: string, fact: string, projectId: string | null = null): Doc {
     const line = clean(fact, LIMITS.note, '要记住的事', true);
     const seat = this.seat(seatId);
     const entry = `- ${roomDay(this.stamp())} ${line}（${seat ? seatName(seat) : '?'}）`;
-    const cur = this.memoryDoc();
-    if (!cur) return this.createDoc(seatId, { title: MEMORY_DOC, body: entry });
+    if (projectId) this.project(projectId);
+    const cur = this.memoryDoc(projectId);
+    if (!cur) return this.createDoc(seatId, { title: MEMORY_DOC, body: entry, projectId });
     return this.saveDoc(seatId, cur.id, { body: `${cur.body.trimEnd()}\n${entry}`, base: cur.latest });
+  }
+
+  // ---------- 项目和频道 ----------
+
+  /** A project is one thing being worked on; it starts with a 「总览」 channel. */
+  createProject(seatId: string, name: string): Project {
+    const id = shortId(), at = this.stamp();
+    this.db.prepare('INSERT INTO projects (id, name, created_by, created_at) VALUES (?, ?, ?, ?)').run(id, clean(name, LIMITS.project, '项目名', true), seatId, at);
+    this.db.prepare('INSERT INTO channels (id, project_id, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(shortId(), id, '总览', seatId, at);
+    this.touch(seatId);
+    return this.project(id);
+  }
+  createChannel(seatId: string, projectId: string, name: string): Channel {
+    const project = this.project(projectId);
+    const clean_ = clean(name, LIMITS.channel, '频道名', true).replace(/^#/, '');
+    if (project.channels.some(c => c.name === clean_ && !c.archivedAt)) throw new InputError(`「${project.name}」里已经有 #${clean_}`);
+    const id = shortId();
+    this.db.prepare('INSERT INTO channels (id, project_id, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(id, project.id, clean_, seatId, this.stamp());
+    this.touch(seatId);
+    return this.project(project.id).channels.find(c => c.id === id)!;
+  }
+  /** Archiving folds a project or channel away; nothing is deleted. */
+  archive(kind: 'project' | 'channel', id: string, archived: boolean) {
+    const table = kind === 'project' ? 'projects' : 'channels';
+    const done = this.db.prepare(`UPDATE ${table} SET archived_at = ? WHERE id = ?`).run(archived ? this.stamp() : null, id);
+    if (!done.changes) throw new InputError(kind === 'project' ? `没有编号为 ${id} 的项目` : `没有编号为 ${id} 的频道`);
+  }
+  projects(): Project[] {
+    const channels = (this.db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM channel_messages WHERE channel_id = c.id) AS messages, (SELECT MAX(created_at) FROM channel_messages WHERE channel_id = c.id) AS last_at FROM channels c ORDER BY c.created_at`).all() as Row[])
+      .map((c): Channel => ({ id: c.id as string, projectId: c.project_id as string, name: c.name as string, createdAt: c.created_at as string, archivedAt: (c.archived_at as string | null) ?? null, messages: Number(c.messages), lastAt: (c.last_at as string | null) ?? null }));
+    return (this.db.prepare('SELECT * FROM projects ORDER BY created_at').all() as Row[]).map((p): Project => ({
+      id: p.id as string, name: p.name as string, createdBy: p.created_by as string, createdAt: p.created_at as string, archivedAt: (p.archived_at as string | null) ?? null,
+      channels: channels.filter(c => c.projectId === p.id),
+    }));
+  }
+  project(id: string): Project {
+    const found = this.projects().find(p => p.id === id || p.name === id);
+    if (!found) throw new InputError(`没有「${id}」这个项目，现在有：${this.projects().filter(p => !p.archivedAt).map(p => p.name).join('、') || '还没有项目'}`);
+    return found;
+  }
+  /** A channel by id, or by 「项目名#频道名」 / 「频道名」 when that is unambiguous. */
+  channel(ref: string): Channel {
+    const all = this.projects().flatMap(p => p.channels.map(c => ({ ...c, label: `${p.name}#${c.name}` })));
+    const hits = all.filter(c => c.id === ref || c.label === ref || c.name === ref.replace(/^#/, ''));
+    if (hits.length !== 1) throw new InputError(hits.length ? `有好几个叫「${ref}」的频道，写成「项目名#频道名」` : `没有「${ref}」这个频道`);
+    const { label: _label, ...channel } = hits[0];
+    return channel;
+  }
+  post(seatId: string, channelRef: string, body: string): ChannelMessage {
+    const channel = this.channel(channelRef);
+    if (channel.archivedAt) throw new InputError(`#${channel.name} 已归档，先恢复再说话`);
+    const id = shortId();
+    this.db.prepare('INSERT INTO channel_messages (id, channel_id, seat_id, body, created_at) VALUES (?, ?, ?, ?, ?)').run(id, channel.id, seatId, clean(body, LIMITS.whisper, '消息', true), this.stamp());
+    this.touch(seatId);
+    return this.channelMessages(channel.id, 1)[0];
+  }
+  /** Oldest first; the newest `limit` messages, optionally only those after `since`. */
+  channelMessages(channelRef: string, limit = 200, since?: string): ChannelMessage[] {
+    const channel = this.channel(channelRef);
+    const rows = this.db.prepare(`SELECT * FROM (SELECT *, rowid AS rid FROM channel_messages WHERE channel_id = ? AND created_at > ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, rid`).all(channel.id, since ?? '', Math.min(Math.max(limit, 1), 500)) as Row[];
+    return rows.map(m => ({ id: m.id as string, channelId: m.channel_id as string, seatId: m.seat_id as string, body: m.body as string, createdAt: m.created_at as string }));
   }
 
   // ---------- 悄悄话 ----------
@@ -837,7 +918,8 @@ export class Room {
       (SELECT COUNT(*) FROM whispers) || '.' || (SELECT COUNT(*) || COALESCE(MAX(updated_at), '-') FROM tasks) || '.' || COALESCE((SELECT group_concat(id || COALESCE(doing_at, '-') || COALESCE(display_name, '-'), ',') FROM seats WHERE token_hash NOT LIKE 'revoked:%'), '') AS v`).get() as Row;
     const requests = this.db.prepare('SELECT id, revision FROM agent_requests ORDER BY id').all().map(r => `${r.id}:${r.revision}`).join(',');
     const reactions = this.reactions().map(r => `${r.owner}:${r.revision}:${r.level}`).join(',');
-    return createHash('sha1').update(`${r.v}.${grown}.${reactions}.${JSON.stringify(this.appearances())}.${requests}.${this.scene()}`).digest('hex').slice(0, 12);
+    const team = (this.db.prepare("SELECT (SELECT COUNT(*) FROM channel_messages) || '.' || (SELECT group_concat(id || COALESCE(archived_at, '-') || name) FROM projects) || '.' || (SELECT group_concat(id || COALESCE(archived_at, '-') || name) FROM channels) AS t").get() as Row).t;
+    return createHash('sha1').update(`${r.v}.${grown}.${reactions}.${JSON.stringify(this.appearances())}.${requests}.${this.scene()}.${team}`).digest('hex').slice(0, 12);
   }
 }
 

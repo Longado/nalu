@@ -94,7 +94,7 @@ test('分享：对方的 AI 读得到，自己的不算新；读过就不再算�
   const miaAi = await agent(mia.ai), wangAi = await agent(wang.ai);
 
   const tools = (await wangAi.client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['acknowledge_request_cancel', 'add_task', 'ask_request', 'check_in', 'claim_request', 'complete_request', 'get_request', 'get_request_batch', 'get_share', 'list_request_batches', 'list_requests', 'read_chat_file', 'read_doc', 'read_file', 'read_request_context', 'read_room', 'read_whispers', 'remember', 'reply', 'report_request', 'resume_request', 'search', 'share', 'update_task', 'whisper', 'write_doc']);
+  assert.deepEqual(tools, ['acknowledge_request_cancel', 'add_task', 'ask_request', 'check_in', 'claim_request', 'complete_request', 'get_request', 'get_request_batch', 'get_share', 'list_projects', 'list_request_batches', 'list_requests', 'post', 'read_channel', 'read_chat_file', 'read_doc', 'read_file', 'read_request_context', 'read_room', 'read_whispers', 'remember', 'reply', 'report_request', 'resume_request', 'search', 'share', 'update_task', 'whisper', 'write_doc']);
 
   const id = (await miaAi.call('share', { title: '果蝇连接图读法', body: '先看输入层，再看输出层。' })).text.match(/\[(\w+)\]/)![1];
   assert.match((await miaAi.call('read_room')).text, /没有新的/);

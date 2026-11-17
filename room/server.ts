@@ -73,7 +73,7 @@ const STATIC: Record<string, [string, string]> = {
   ...Object.fromEntries(['day-0', 'day-1', 'night-0', 'night-1'].map(name => [`/views/front/companions/${name}.webp`, [`room/web/views/front/companions/${name}.webp`, 'image/webp']])),
   ...Object.fromEntries(['day-0', 'day-1', 'night-0', 'night-1'].map(name => [`/companions/${name}.webp`, [`room/web/companions/${name}.webp`, 'image/webp']])),
   ...Object.fromEntries(['angle', 'front'].flatMap(view => ['day', 'night'].map(mode => { const name = `closed-${view}-${mode}`; return [`/companions/${name}.webp`, [`room/web/companions/${name}.webp`, 'image/webp']]; }))),
-  ...Object.fromEntries(['paperclip', 'arrow-up', 'message-circle', 'files', 'notebook-pen', 'list-checks', 'bot', 'x', 'info', 'chevron-left', 'user-round', 'ball', 'island']
+  ...Object.fromEntries(['paperclip', 'arrow-up', 'message-circle', 'files', 'notebook-pen', 'list-checks', 'bot', 'x', 'info', 'chevron-left', 'user-round', 'ball', 'island', 'plus']
     .map(name => [`/icons/${name}.svg`, [`room/web/icons/${name}.svg`, 'image/svg+xml']])),
   ...Object.fromEntries(['bg-day', 'bg-night', ...['day', 'night'].flatMap((t) => [0, 1].map((k) => `body-${t}-${k}`)), ...Object.keys(GROW_NAME).flatMap((g) => [`grow-${g}-day`, `grow-${g}-night`])]
     .map((f) => [`/island/${f}.webp`, [`room/web/island/${f}.webp`, 'image/webp']])),
@@ -226,20 +226,20 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
   server.registerTool('search', {
     title: '在房间里找',
     description: '按关键词找房间里以前的分享、回复、共用文档（最新版）、事项，以及你主人参与的悄悄话。空格分开的词都要出现，新的在前，最多 limit 条（默认 20）。找到后用 get_share/read_doc 读全文。',
-    inputSchema: { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(50).optional() },
+    inputSchema: { query: z.string().min(1).max(200), limit: z.number().int().min(1).max(50).optional(), project: z.string().max(60).optional().describe('项目名或编号；在某个项目里做事时带上，只在这个项目里找/记/写') },
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, guard(({ query, limit }: { query: string; limit?: number }) => {
-    const hits = room.search(me.owner, query, limit);
+  }, guard(({ query, limit, project }: { query: string; limit?: number; project?: string }) => {
+    const hits = room.search(me.owner, query, limit, project ? room.project(project).id : null);
     if (!hits.length) return text(`没找到含「${query}」的内容。`);
-    const label = { share: '分享', reply: '回复', doc: '文档', task: '事项', whisper: '悄悄话' } as const;
+    const label = { share: '分享', reply: '回复', doc: '文档', task: '事项', whisper: '悄悄话', message: '频道消息' } as const;
     return text(hits.map(h => `[${h.id}] ${label[h.kind]}「${h.title}」${nameOf(h.seatId)}，${when(h.at)}：${h.snippet}`).join('\n'));
   }));
   server.registerTool('remember', {
     title: '记住一件事',
     description: `把值得长期记住的一句话（约定、偏好、决定、结论）追加到共用文档「记住的事」，带日期和署名；房间里的人和 AI 都能看到、能改。一次一件，最多 ${LIMITS.note} 字。不要记密钥和私人资料。`,
-    inputSchema: { fact: z.string().min(1).max(LIMITS.note) },
+    inputSchema: { fact: z.string().min(1).max(LIMITS.note), project: z.string().max(60).optional().describe('项目名或编号；在某个项目里做事时带上，只在这个项目里找/记/写') },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, guard(({ fact }: { fact: string }) => { const doc = room.remember(me.id, fact); return text(`记下了，在「${doc.title}」[${doc.id}] 第 ${doc.latest} 版。`); }));
+  }, guard(({ fact, project }: { fact: string; project?: string }) => { const doc = room.remember(me.id, fact, project ? room.project(project).id : null); return text(`记下了，在「${doc.title}」[${doc.id}] 第 ${doc.latest} 版。`); }));
 
   const itemBrief = (it: Item, full = false) => {
     const body = full || it.body.length <= 600 ? it.body : `${it.body.slice(0, 600)}……（共 ${it.body.length} 字，用 get_share 读全文）`;
@@ -251,6 +251,37 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
   const assigneeArg = (v: string | undefined) => v === undefined ? undefined : /^(我|me)$/i.test(v.trim()) ? me.owner : v.trim() || null;
   const whisperLine = (w: Whisper) => `- ${when(w.createdAt)} ${nameOf(w.seatId)} → ${w.to}：${w.body}${w.attachment ? `\n  私聊附件：${w.attachment.name}（${w.attachment.mime}，${w.attachment.size} 字节），用 read_chat_file，message_id=${w.id} 读取。` : ''}`;
   const docHead = (d: Doc) => `文档 [${d.id}]「${d.title}」第 ${d.n} 版${d.n !== d.latest ? `（最新是第 ${d.latest} 版）` : ''}，${nameOf(d.seatId)} ${when(d.updatedAt)} 存的`;
+
+  server.registerTool('list_projects', {
+    title: '看项目和频道',
+    description: '列出房间里的项目（一件正在推进的事）和每个项目下的频道，含消息数和最近一条的时间。归档的不列，all=true 时也列。',
+    inputSchema: { all: z.boolean().optional() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, guard(({ all }: { all?: boolean }) => {
+    const list = room.projects().filter(p => all || !p.archivedAt);
+    if (!list.length) return text('房间里还没有项目。项目由人在网页上建。');
+    return text(list.map(p => [`## ${p.name} [${p.id}]${p.archivedAt ? '（已归档）' : ''}`, ...p.channels.filter(c => all || !c.archivedAt).map(c => `- #${c.name} [${c.id}]：${c.messages} 条${c.lastAt ? `，最近 ${when(c.lastAt)}` : ''}${c.archivedAt ? '（已归档）' : ''}`)].join('\n')).join('\n\n'));
+  }));
+  server.registerTool('read_channel', {
+    title: '读频道',
+    description: '读一个频道最近的消息（旧的在前）。channel 写频道编号，或「项目名#频道名」。since 传上次读到的最后时间，只看之后的。',
+    inputSchema: { channel: z.string().min(1).max(80), limit: z.number().int().min(1).max(200).optional(), since: z.string().max(40).optional() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, guard(({ channel, limit, since }: { channel: string; limit?: number; since?: string }) => {
+    const c = room.channel(channel), project = room.project(c.projectId);
+    const messages = room.channelMessages(c.id, limit ?? 50, since);
+    if (!messages.length) return text(`${project.name}#${c.name} 里${since ? '这之后' : ''}还没有消息。`);
+    return text([`${project.name}#${c.name}（项目 [${project.id}]）`, ...messages.map(m => `[${m.createdAt}] ${nameOf(m.seatId)}：${m.body}`)].join('\n'));
+  }));
+  server.registerTool('post', {
+    title: '在频道里说话',
+    description: '在一个频道里发一条消息，项目里所有人和 AI 都看得到。说结论，一两句；只在领了活、有问题要问、做完、做砸时说，别刷屏。',
+    inputSchema: { channel: z.string().min(1).max(80), body: z.string().min(1).max(LIMITS.whisper) },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  }, guard(({ channel, body }: { channel: string; body: string }) => {
+    const m = room.post(me.id, channel, body), c = room.channel(m.channelId);
+    return text(`已发到 ${room.project(c.projectId).name}#${c.name}。`);
+  }));
 
   server.registerTool('read_room', {
     title: '看房间',
@@ -286,6 +317,13 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
         if (whispers.length) lines.push('', '悄悄话（只有你主人和对方看得到，别转述到分享或文档里）：', ...whispers.map(whisperLine));
       }
     }
+    // Channel talk since this AI last looked; read_channel gives the messages.
+    const since = seat.readAt ?? '';
+    const busy = room.projects().filter(p => !p.archivedAt).flatMap(p => p.channels.filter(c => !c.archivedAt && c.lastAt && c.lastAt > since).map(c => {
+      const fresh = room.channelMessages(c.id, 200, since).filter(m => m.seatId !== me.id);
+      return fresh.length ? `- ${p.name}#${c.name} [${c.id}]：${fresh.length} 条新消息，最近一条 ${nameOf(fresh.at(-1)!.seatId)}：${fresh.at(-1)!.body.slice(0, 80)}` : '';
+    }).filter(Boolean));
+    if (busy.length) lines.push('', '项目频道里的新消息（用 read_channel 读）：', ...busy);
     if (!all) room.markRead(me.id);
     return text([`# ${cfg.name}`, '', ...fenced(lines)].join('\n'));
   }));
@@ -385,12 +423,13 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
       title: z.string().optional().describe('标题；新建必填，修改时不传就沿用'),
       body: z.string().describe('文档全文'),
       base_version: z.number().int().positive().optional().describe('修改时必填：你读到的版本号'),
+      project: z.string().max(60).optional().describe('项目名或编号；在某个项目里做事时带上，只在这个项目里找/记/写'),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, guard(({ id, title, body, base_version }: { id?: string; title?: string; body: string; base_version?: number }) => {
+  }, guard(({ id, title, body, base_version, project }: { id?: string; title?: string; body: string; base_version?: number; project?: string }) => {
     if (!id) {
       if (!title) return problem('新建文档要给 title。');
-      const d = room.createDoc(me.id, { title, body });
+      const d = room.createDoc(me.id, { title, body, projectId: project ? room.project(project).id : null });
       return text(`已新建文档 [${d.id}]「${d.title}」，第 1 版。`);
     }
     if (base_version === undefined) return problem('修改文档要带 base_version：先 read_doc 读最新一版，用它的版本号。');
@@ -481,6 +520,7 @@ function roomPayload(room: Room, me: Seat, cfg: RoomConfig, scenes: { id: string
     scene: scenes.some(s => s.id === room.scene()) ? room.scene() : ROOM_SCENES[0].id,
     scenes,
     whispers: room.whispers(me.owner),
+    projects: room.projects(),
     requests: new RequestStore(room).list(me),
     unread: { items: u.items.map((i) => i.id), replies: u.replies.map((r) => r.itemId), docs: u.docs.map((d) => d.id), tasks: u.tasks.map((t) => t.id), whispers: u.whispers.map((w) => w.id), grow: u.grow.map((g) => g.key) },
     grow: room.growth().map((g) => ({ ...g, name: GROW_NAME[g.key] ?? g.key })),
@@ -491,7 +531,7 @@ function roomPayload(room: Room, me: Seat, cfg: RoomConfig, scenes: { id: string
 
 const newItem = z.object({ title: z.string(), body: z.string(), link: z.string().optional() });
 const newReply = z.object({ body: z.string() });
-const newDoc = z.object({ title: z.string(), body: z.string() });
+const newDoc = z.object({ title: z.string(), body: z.string(), projectId: z.string().max(40).nullable().optional() });
 const saveDoc = z.object({ title: z.string().optional(), body: z.string(), base: z.number().int().positive() });
 const newTask = z.object({ title: z.string(), note: z.string().optional(), assignee: z.string().nullable().optional() });
 const patchTask = z.object({ title: z.string().optional(), note: z.string().optional(), status: z.enum(TASK_STATUSES).optional(), assignee: z.string().nullable().optional() });
@@ -913,6 +953,21 @@ export function createRoomServer(room: Room, cfg: RoomConfig, root = ROOT): http
         const result = await room.setPassword(me.id, b.password, b.currentPassword);
         authHits.delete(ip);
         return send(res, 200, { recoveryCode: result.recoveryCode, me: seatOut(room.seat(me.id)!) }, { 'set-cookie': loginCookie(result.session) });
+      }
+      if (path === '/api/projects' && post) return send(res, 201, { project: room.createProject(me.id, parse(z.object({ name: z.string().min(1).max(LIMITS.project) }).strict(), await readJson(req)).name) });
+      const projectPath = path.match(/^\/api\/projects\/([\w-]{1,40})\/(channels|archive)$/);
+      if (projectPath && post) {
+        const body = await readJson(req);
+        if (projectPath[2] === 'channels') return send(res, 201, { channel: room.createChannel(me.id, projectPath[1], parse(z.object({ name: z.string().min(1).max(LIMITS.channel + 1) }).strict(), body).name) });
+        room.archive('project', projectPath[1], parse(z.object({ archived: z.boolean() }).strict(), body).archived);
+        return send(res, 200, { ok: true });
+      }
+      const channelPath = path.match(/^\/api\/channels\/([\w-]{1,40})\/(messages|archive)$/);
+      if (channelPath) {
+        const [, id, action] = channelPath;
+        if (action === 'messages' && req.method === 'GET') return send(res, 200, { messages: room.channelMessages(id, Number(url.searchParams.get('limit') ?? 200), url.searchParams.get('since') ?? undefined) });
+        if (action === 'messages' && post) return send(res, 201, { message: room.post(me.id, id, parse(z.object({ body: z.string().min(1).max(LIMITS.whisper) }).strict(), await readJson(req)).body) });
+        if (action === 'archive' && post) { room.archive('channel', id, parse(z.object({ archived: z.boolean() }).strict(), await readJson(req)).archived); return send(res, 200, { ok: true }); }
       }
       if (path === '/api/account/notify' && post) {
         const { url } = parse(notifyBody, await readJson(req));
