@@ -2220,10 +2220,12 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-req
   // 控件按整块留空，文字按每一行实际的字留空（不按整段的宽度）。
   const KEEP_CLEAR = '.welcome :is(button, input, textarea, select, pre, img, svg)';
   const keepRects = () => {
-    const rects = [...document.querySelectorAll(KEEP_CLEAR)].map(e => e.getBoundingClientRect());
+    // 没有底色的按钮（像“忘记密码”这种文字按钮）只按字留空。
+    const plain = e => e.tagName === 'BUTTON' && getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)';
+    const rects = [...document.querySelectorAll(KEEP_CLEAR)].filter(e => !plain(e)).map(e => e.getBoundingClientRect());
     const root = document.querySelector('.welcome');
     if (root) {
-      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.data.trim() && !n.parentElement.closest('button, pre, [hidden]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.data.trim() && !n.parentElement.closest('pre, [hidden]') && !(n.parentElement.closest('button') && !plain(n.parentElement.closest('button'))) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
       const range = document.createRange();
       for (let n = walk.nextNode(); n; n = walk.nextNode()) { range.selectNodeContents(n); rects.push(...range.getClientRects()); }
     }
