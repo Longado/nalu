@@ -368,3 +368,7 @@ h1.nalu-word img{display:block;height:auto}
   .auth-page input,.auth-page .btn{height:40px;min-height:0;font-size:15px}
   .auth-page p{font-size:13px;margin-top:12px}
 }
+
+/* Login card is see-through: the sea shows everywhere except around text and inputs */
+.welcome.auth-page,.welcome{background:transparent;border-color:transparent}
+.welcome input,.welcome textarea{background:var(--surface)}
