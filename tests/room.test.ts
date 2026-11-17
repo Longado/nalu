@@ -65,11 +65,15 @@ test('朋友用一次性邀请链接自己填名字进来，拿到网页登录�
   assert.match((await (await agent(token)).call('check_in', { doing: '刚进来' })).text, /已报到/);
   assert.equal(room.seats().find((s) => s.owner === '小王' && s.kind === 'ai')!.doing, '刚进来');
 
-  // 网页上重新生成 AI 钥匙，旧的立刻失效
-  const rotated = (await (await me('/api/ai-key', { method: 'POST', body: '{}' })).json()) as any;
+  // 网页上再连一个 AI：两个都能用，都挂在本人名下；断开旧的那个，新的照常
+  const second = (await (await me('/api/ai-key', { method: 'POST', body: '{}' })).json()) as any;
   const post = (auth: string) => fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: auth }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  assert.equal((await post(`Bearer ${token}`)).status, 200);
+  assert.equal(room.aiSeats('小王').length, 2);
+  const oldAi = room.seatByToken(token)!;
+  assert.equal((await me(`/api/ai-connections/${oldAi.id}/disconnect`, { method: 'POST', body: '{}' })).status, 200);
   assert.equal((await post(`Bearer ${token}`)).status, 401);
-  await agent(rotated.ai.codex.match(/NALU_TOKEN=(\S+)/)[1]);
+  await agent(second.ai.codex.match(/NALU_TOKEN=(\S+)/)[1]);
 });
 
 test('已登录的人再次打开旧邀请直接回房间，不要求重新加入，也不消耗新的邀请', async t => {

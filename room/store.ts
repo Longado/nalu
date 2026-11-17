@@ -10,7 +10,7 @@ import { inspectFile, inspectChatFile, type Attachment, type RoomFile } from './
 export type SeatKind = 'human' | 'ai';
 export const SEAT_KINDS: SeatKind[] = ['human', 'ai'];
 
-export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
+export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; label?: string | null; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
 export interface Item { id: string; seatId: string; title: string; body: string; link: string | null; createdAt: string; replies: number; attachment?: Attachment }
 export interface Reply { id: string; itemId: string; seatId: string; body: string; createdAt: string }
 export interface DocMeta { id: string; title: string; n: number; seatId: string; updatedAt: string; createdAt: string; projectId: string | null }
@@ -37,7 +37,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS seats (
   id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('human','ai')),
   token_hash TEXT NOT NULL UNIQUE, display_name TEXT, doing TEXT, doing_at TEXT, last_seen TEXT, read_at TEXT, created_at TEXT NOT NULL,
-  UNIQUE (owner, kind)
+  notify_url TEXT, label TEXT
 );
 CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, created_at TEXT NOT NULL, used_at TEXT, used_by TEXT);
 CREATE TABLE IF NOT EXISTS accounts (
@@ -190,7 +190,7 @@ function cleanLink(v: string | null | undefined): string | null {
 }
 
 type Row = Record<string, string | number | null>;
-const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string, displayName: String(r.resolved_display_name ?? r.owner), kind: r.kind as SeatKind, doing: r.doing as string | null, doingAt: r.doing_at as string | null, lastSeen: r.last_seen as string | null, readAt: r.read_at as string | null });
+const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string, displayName: String(r.resolved_display_name ?? r.owner), kind: r.kind as SeatKind, label: (r.label as string | null) ?? null, doing: r.doing as string | null, doingAt: r.doing_at as string | null, lastSeen: r.last_seen as string | null, readAt: r.read_at as string | null });
 const itemOf = (r: Row): Item => ({ id: r.id as string, seatId: r.seat_id as string, title: r.title as string, body: r.body as string, link: r.link as string | null, createdAt: r.created_at as string, replies: Number(r.replies ?? 0), ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
 const replyOf = (r: Row): Reply => ({ id: r.id as string, itemId: r.item_id as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string });
 const whisperOf = (r: Row): Whisper => ({ id: r.id as string, from: r.from_owner as string, to: r.to_owner as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string, ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
@@ -215,6 +215,31 @@ export class Room {
   readonly db: DatabaseSync;
   private now: () => Date;
   /** now 可以换掉，测试里用来控制时间。 */
+  /** 旧表规定一人只能有一个 AI（UNIQUE(owner, kind)）。重建 seats 去掉它，一人一个网页身份改由部分唯一索引保证。 */
+  private migrateManyAis() {
+    const sql = String((this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='seats'").get() as Row).sql);
+    if (/UNIQUE\s*\(\s*owner\s*,\s*kind\s*\)/.test(sql)) {
+      const cols = 'id, owner, kind, token_hash, display_name, doing, doing_at, last_seen, read_at, created_at, notify_url, label';
+      this.db.exec('PRAGMA foreign_keys=OFF');
+      this.db.exec('BEGIN');
+      try {
+        this.db.exec(`CREATE TABLE seats_next (
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('human','ai')),
+  token_hash TEXT NOT NULL UNIQUE, display_name TEXT, doing TEXT, doing_at TEXT, last_seen TEXT, read_at TEXT, created_at TEXT NOT NULL,
+  notify_url TEXT, label TEXT
+);
+INSERT INTO seats_next (${cols}) SELECT ${cols} FROM seats;
+DROP TABLE seats;
+ALTER TABLE seats_next RENAME TO seats;`);
+        const broken = this.db.prepare('PRAGMA foreign_key_check').all();
+        if (broken.length) throw new Error(`seats 迁移后外键不一致：${JSON.stringify(broken.slice(0, 3))}`);
+        this.db.exec('COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      finally { this.db.exec('PRAGMA foreign_keys=ON'); }
+    }
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS seats_one_human ON seats(owner) WHERE kind = 'human'");
+  }
+
   constructor(path: string, now: () => Date = () => new Date()) {
     this.now = now;
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -225,6 +250,8 @@ export class Room {
     const seatColumns = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
     if (!seatColumns.some(c => c.name === 'display_name')) this.db.exec('ALTER TABLE seats ADD COLUMN display_name TEXT');
     if (!seatColumns.some(c => c.name === 'notify_url')) this.db.exec('ALTER TABLE seats ADD COLUMN notify_url TEXT');
+    if (!seatColumns.some(c => c.name === 'label')) this.db.exec('ALTER TABLE seats ADD COLUMN label TEXT');
+    this.migrateManyAis();
     const docColumns = this.db.prepare('PRAGMA table_info(docs)').all() as { name: string }[];
     if (!docColumns.some(c => c.name === 'project_id')) this.db.exec('ALTER TABLE docs ADD COLUMN project_id TEXT REFERENCES projects(id)');
     const columns = this.db.prepare('PRAGMA table_info(character_appearance)').all() as {name:string}[];
@@ -321,6 +348,36 @@ export class Room {
     this.db.prepare('UPDATE seats SET token_hash = ? WHERE id = ?').run(hash(token), seatId);
     if (this.seat(seatId)?.kind === 'human') this.db.prepare('DELETE FROM web_sessions WHERE seat_id = ?').run(seatId);
     return token;
+  }
+
+  /** 本人名下再连一个 AI：一把新钥匙，已经连着的 AI 不受影响。 */
+  connectAi(humanSeatId: string): { id: string; token: string } {
+    const me = this.seat(humanSeatId);
+    if (me?.kind !== 'human') throw new InputError('请用本人的网页登录');
+    // 生成过命令却从没连上的，换成这一把，免得列表里堆着用不上的 AI。
+    this.db.prepare("UPDATE seats SET token_hash = 'revoked:' || id WHERE owner = ? AND kind = 'ai' AND last_seen IS NULL AND token_hash NOT LIKE 'revoked:%'").run(me.owner);
+    const id = shortId(), token = newToken();
+    this.db.prepare('INSERT INTO seats (id, owner, kind, token_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(id, me.owner, 'ai', hash(token), this.stamp());
+    return { id, token };
+  }
+
+  /** 断开本人名下的一个 AI；它写过的东西留着。 */
+  disconnectAi(humanSeatId: string, aiSeatId: string): void {
+    const me = this.seat(humanSeatId), ai = this.seat(aiSeatId);
+    if (me?.kind !== 'human' || ai?.kind !== 'ai' || ai.owner !== me.owner) throw new InputError('这不是你的 AI');
+    this.db.prepare('UPDATE seats SET token_hash = ? WHERE id = ?').run(`revoked:${randomUUID()}`, aiSeatId);
+  }
+
+  /** 本人名下还连着的 AI，最近来过的排前面。 */
+  aiSeats(owner: string): Seat[] {
+    return this.seats().filter(s => s.owner === owner && s.kind === 'ai')
+      .sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
+  }
+
+  /** AI 第一次连上时报的客户端名（Claude Code、Codex），用来在列表里认出是哪一个。 */
+  setAiLabel(aiSeatId: string, label: string): void {
+    const clean = label.replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (clean) this.db.prepare("UPDATE seats SET label = ? WHERE id = ? AND kind = 'ai' AND label IS NULL").run(clean, aiSeatId);
   }
 
   /** 收回一个人的全部钥匙：他写过的东西留着，只是再也进不来。 */

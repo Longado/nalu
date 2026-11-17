@@ -79,8 +79,12 @@ export class RequestStore {
   private row(id: string) { return this.room.db.prepare('SELECT * FROM agent_requests WHERE id=?').get(id) as Row | undefined; }
   private events(row: Row) { return decode<StoredEvent[]>(row.history_json); }
   private source(row: Row) { return decode<Whisper>(row.source_snapshot_json); }
+  /** 交给某人 AI 的事，本人名下哪个 AI 都算；谁领了，之后就由谁回报。 */
+  private ownersAi(actor: Seat, row: Row) {
+    return actor.kind === 'ai' && this.room.seat(String(row.target_ai_seat_id))?.owner === actor.owner;
+  }
   private visible(actor: Seat, row: Row) {
-    if (actor.kind === 'ai') return actor.id === row.target_ai_seat_id;
+    if (actor.kind === 'ai') return this.ownersAi(actor, row);
     const source = this.source(row);
     return source.from === actor.owner || source.to === actor.owner;
   }
@@ -150,7 +154,7 @@ export class RequestStore {
     }
     const source = this.room.whisperMessage(actor, input.sourceWhisperId);
     if (!source) missing();
-    const target = this.room.seats().find(s => s.kind === 'ai' && s.owner === actor.owner);
+    const target = this.room.aiSeats(actor.owner)[0];
     if (!target) bad('请先在AI页面建立自己的AI接入');
     let snapshot: RequestInputSnapshot | null = null;
     if (inputShareId !== null) {
@@ -171,7 +175,7 @@ export class RequestStore {
   page(actor: Seat, filter: RequestPageFilter = {}): RequestPage {
     const clauses: string[] = [], values: (string | number)[] = [];
     if (actor.kind === 'ai') {
-      clauses.push('target_ai_seat_id=?'); values.push(actor.id);
+      clauses.push("target_ai_seat_id IN (SELECT id FROM seats WHERE owner=? AND kind='ai')"); values.push(actor.owner);
     } else {
       clauses.push("(json_extract(source_snapshot_json,'$.from')=? OR json_extract(source_snapshot_json,'$.to')=?)");
       values.push(actor.owner, actor.owner);
@@ -267,11 +271,11 @@ export class RequestStore {
   }
   claim(actor: Seat, id: string, input: ClaimInput) {
     const row = this.readable(actor, id);
-    if (actor.kind !== 'ai' || actor.id !== row.target_ai_seat_id) throw new RequestError(403, 'FORBIDDEN', '只有指定AI能领取请求');
+    if (!this.ownersAi(actor, row)) throw new RequestError(403, 'FORBIDDEN', '只有指定AI能领取请求');
     this.attempt(row, input.expectedAttempt);
     if (row.claim_id === input.claimId) return this.out(actor, row);
     if (row.status !== 'pending') conflict('这项请求已被领取或已结束');
-    return this.change(actor, row, 'claimed', { status: 'working', claim_id: input.claimId, client_label: text(input.clientLabel, 120, '客户端名称'), claimed_at: this.stamp() });
+    return this.change(actor, row, 'claimed', { status: 'working', target_ai_seat_id: actor.id, claim_id: input.claimId, client_label: text(input.clientLabel, 120, '客户端名称'), claimed_at: this.stamp() });
   }
   report(actor: Seat, id: string, input: ReportInput) {
     const row = this.readable(actor, id); this.agent(actor, row, input);

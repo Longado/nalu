@@ -169,6 +169,8 @@ list_request_batches/get_request_batch可找回主人已保存的一批选择及
 const requestWebSource = z.object({ url: z.string().min(1).max(2000), title: z.string().min(1).max(120).optional() }).strict();
 
 /** 给一个 AI 座位建一份 MCP 服务：工具里“我”就是这个座位，代表它的主人。 */
+const clientLabel = (name: string) => /claude/i.test(name) ? 'Claude Code' : /codex/i.test(name) ? 'Codex' : name;
+
 export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
   const server = new McpServer({ name: 'nalu', version: '0.2.0' }, { instructions: INSTRUCTIONS(cfg.name) });
   const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
@@ -501,7 +503,7 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
 
 // ---------- 网页用的数据 ----------
 
-const seatOut = (s: Seat) => ({ id: s.id, owner: s.owner, displayName: s.displayName ?? s.owner, kind: s.kind, name: seatName(s), doing: s.doing, doingAt: s.doingAt, lastSeen: s.lastSeen });
+const seatOut = (s: Seat) => ({ id: s.id, owner: s.owner, displayName: s.displayName ?? s.owner, kind: s.kind, label: s.label ?? null, name: seatName(s), doing: s.doing, doingAt: s.doingAt, lastSeen: s.lastSeen });
 
 function roomPayload(room: Room, me: Seat, cfg: RoomConfig, scenes: { id: string; name: string }[]) {
   const u = room.unread(me);
@@ -684,6 +686,9 @@ export function createRoomServer(room: Room, cfg: RoomConfig, root = ROOT): http
       if (seat.kind !== 'ai') return send(res, 403, { error: '这是网页用的钥匙，AI 请用网页上「连接我的 AI」给的那把' });
       room.touch(seat.id);
       const body = await readJson(req);
+      // 每个请求都是新的 MCP 实例，只有 initialize 那一次带着客户端名：记下是哪种 AI，本人好分清自己的几个 AI。
+      const hello = (body as { method?: string; params?: { clientInfo?: { name?: unknown } } } | null);
+      if (hello?.method === 'initialize' && typeof hello.params?.clientInfo?.name === 'string') room.setAiLabel(seat.id, clientLabel(hello.params.clientInfo.name));
       const server = mcpFor(room, seat, cfg);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { void transport.close(); void server.close(); });
@@ -980,10 +985,10 @@ export function createRoomServer(room: Room, cfg: RoomConfig, root = ROOT): http
         return send(res, 200, { me: seatOut(room.setDisplayName(me.id, displayName)) });
       }
       if (path === '/api/ai-key' && post) {
-        const ai = room.seats().find((s) => s.owner === me.owner && s.kind === 'ai') ?? null;
-        const token = ai ? room.rotate(ai.id) : room.invite(me.owner, ['ai']).ai;
-        return send(res, 200, { ai: aiCommands(cfg.publicUrl, token) });
+        return send(res, 200, { ai: aiCommands(cfg.publicUrl, room.connectAi(me.id).token) });
       }
+      const aiConn = path.match(/^\/api\/ai-connections\/([\w-]{1,40})\/disconnect$/);
+      if (aiConn && post) { room.disconnectAi(me.id, aiConn[1]); return send(res, 200, { ok: true }); }
       if (path === '/api/items' && post) return send(res, 201, { item: room.share(me.id, parse(newItem, await readJson(req))) });
       if (path === '/api/docs' && post) return send(res, 201, { doc: room.createDoc(me.id, parse(newDoc, await readJson(req))) });
       if (path === '/api/tasks' && post) return send(res, 201, { task: room.addTask(me.id, parse(newTask, await readJson(req))) });
