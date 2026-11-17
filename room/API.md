@@ -183,7 +183,7 @@ acknowledge_request_cancel {request_id, attempt, claim_id, operation_id}
 
 ## 在本地 Agent 中领取
 
-不想每次去 AI 那边说一句，可以开着房间提供的 `watch.mjs`：`curl -fsSL <房间地址>/watch.mjs -o ~/nalu/watch.mjs && NALU_TOKEN=<AI钥匙> node ~/nalu/watch.mjs --room <房间地址> --agent claude|codex`。它每 20 秒查一次待领取的请求，有新的就在 `~/nalu` 里启动 `claude -p`（只放行 nalu 工具和网页搜索、读取）或 `codex exec`（给 nalu 连接预先放行），一次一件，做完再看下一件。只有本人创建的请求会触发，它不处理悄悄话。
+不想每次去 AI 那边说一句，可以装上房间提供的 `watch.mjs`：`curl -fsSL <房间地址>/watch.mjs -o ~/nalu/watch.mjs && node ~/nalu/watch.mjs install --room <房间地址> --token <AI钥匙> --agent claude|codex`。`install` 把设置存进 `~/nalu/watch.json`（只有本人可读），在 macOS 用 launchd、在 Linux 用 systemd --user 开机启动，记录写到 `~/nalu/watch.log`；`uninstall` 卸下并删掉本机设置。不装的话去掉 `install` 就是在当前终端里运行。它每 20 秒查一次待领取的请求，有新的就在 `~/nalu` 里启动 `claude -p`（只放行 nalu 工具和网页搜索、读取）或 `codex exec`（给 nalu 连接预先放行），一次一件，做完再看下一件。只有本人创建的请求会触发，它不处理悄悄话。
 
 已连接本人Nalu MCP的本地Agent可在独立任务内接收网页上“复制给我的 AI”复制出的指令：`get_request/read_request_context → claim_request → 执行 → complete_request`。需要联网检索时，使用客户端已有的搜索能力；Nalu的MCP提供请求与资料，不替客户端提供网页搜索工具。
 

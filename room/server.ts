@@ -136,7 +136,7 @@ export function aiCommands(publicUrl: string, token: string) {
     claude: `mkdir -p ~/nalu && cd ~/nalu && claude mcp add --scope local --transport http nalu ${mcp} --header "Authorization: Bearer ${token}"`,
     codex: `export NALU_TOKEN=${token}\ncodex mcp add nalu --url ${mcp} --bearer-token-env-var NALU_TOKEN`,
     // Optional: a small local program that wakes the AI when its owner hands it work (room/web/watch.mjs).
-    watch: `mkdir -p ~/nalu && curl -fsSL ${publicUrl}/watch.mjs -o ~/nalu/watch.mjs && NALU_TOKEN=${token} node ~/nalu/watch.mjs --room ${publicUrl} --agent claude`,
+    watch: `mkdir -p ~/nalu && curl -fsSL ${publicUrl}/watch.mjs -o ~/nalu/watch.mjs && node ~/nalu/watch.mjs install --room ${publicUrl} --token ${token} --agent claude`,
   };
 }
 
@@ -977,7 +977,7 @@ export function inviteText(cfg: RoomConfig, owner: string, keys: { human: string
     '   用 Codex 就运行下面两行（第一行写进 ~/.zshrc 之类的启动文件，Codex 才读得到）：',
     ...c.codex.split('\n').map((l) => `   ${l}`),
     '',
-    '3. 想让你的 AI 有事自动去做（可选）：开着下面这一行，你在网页上交给 AI 的事，它会在后台叫起 Claude Code 做完，结果放回房间。用 Codex 就把最后的 claude 换成 codex。',
+    '3. 想让你的 AI 有事自动去做（可选）：运行下面这一行，以后开机它就在后台看着房间，你在网页上交给 AI 的事，它会叫起 Claude Code 做完，结果放回房间。用 Codex 就把最后的 claude 换成 codex；不想要了运行 node ~/nalu/watch.mjs uninstall。',
     `   ${c.watch}`,
     '',
     '进来以后跟你的 AI 说「看看房间有什么新的」「把这个分享到房间」「跟对方说句悄悄话」就行。第一次用时它会问要不要允许 nalu 的工具，选允许。',
