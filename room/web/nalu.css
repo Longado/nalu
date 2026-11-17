@@ -239,3 +239,49 @@ input:focus,textarea:focus{border-color:var(--pri)}
   .workbench .pane{padding:24px 20px}
   .auth-page{margin:5vh auto 0;padding:26px;border-radius:16px}
 }
+
+/* Chat: grouped messages, no own avatar, one-line composer (2026-11-17) */
+.chat-panel .thread{gap:3px}
+.chat-panel .thread>li.first:not(:first-child){margin-top:18px}
+.chat-panel .thread>li.cont>p,.chat-panel .thread>li.cont>.chat-attachment{grid-row:1}
+.chat-panel .thread .row-m .tone{display:none}
+.chat-panel .thread .row-m{color:var(--ink-2)}
+.chat-panel .thread>li.mine{grid-template-columns:minmax(0,1fr)}
+.chat-panel .thread>li.mine>*{grid-column:1}
+.chat-panel .thread>li>p{border-radius:18px}
+.chat-panel .thread>li:not(.mine).cont>p{border-top-left-radius:6px}
+.chat-panel .thread>li:not(.mine):not(.last)>p{border-bottom-left-radius:6px}
+.chat-panel .thread>li.mine.cont>p{border-top-right-radius:6px}
+.chat-panel .thread>li.mine:not(.last)>p{border-bottom-right-radius:6px}
+.chat-panel .thread>li>p{cursor:default}
+.message-request-action{display:none}
+.chat-panel .thread>li.picked>.message-request-action{display:block}
+@media (hover:hover) and (min-width:761px){
+  /* Desktop: the action appears right beside the hovered bubble, on the bubble's row. */
+  .chat-panel .thread>li{grid-template-columns:32px auto auto minmax(0,1fr)}
+  .chat-panel .thread>li>.row-m{grid-column:2/-1}
+  .chat-panel .thread>li>p,.chat-panel .thread>li>.chat-attachment{grid-column:2}
+  .chat-panel .thread>li>.message-request-action{grid-column:3;align-self:center;visibility:hidden}
+  .chat-panel .thread>li>.message-requests{grid-column:2/-1}
+  .chat-panel .thread>li.mine{grid-template-columns:minmax(0,1fr) auto auto}
+  .chat-panel .thread>li.mine>.row-m{grid-column:1/-1}
+  .chat-panel .thread>li.mine>p,.chat-panel .thread>li.mine>.chat-attachment{grid-column:3}
+  .chat-panel .thread>li.mine>.message-request-action{grid-column:2}
+  .chat-panel .thread>li.mine>.message-requests{grid-column:1/-1}
+  .chat-panel .thread>li.first>p,.chat-panel .thread>li.first>.chat-attachment,.chat-panel .thread>li.first>.message-request-action{grid-row:2}
+  .chat-panel .thread>li.cont>p,.chat-panel .thread>li.cont>.chat-attachment,.chat-panel .thread>li.cont>.message-request-action{grid-row:1}
+  .chat-panel .thread>li>.message-request-action{display:block}
+  .chat-panel .thread>li>p{max-width:min(620px,52vw)}
+  .chat-panel .thread>li:hover>.message-request-action,.chat-panel .thread>li:focus-within>.message-request-action{visibility:visible}
+}
+.chat-compose{grid-template-columns:auto minmax(0,1fr) auto;align-items:end;column-gap:4px;padding:6px}
+.chat-compose textarea{min-height:36px;max-height:160px;padding:7px 4px;line-height:1.6;overflow-y:auto}
+.chat-compose .err{grid-column:1/-1}
+.chat-compose .chat-send{display:contents}
+.chat-compose .icon-button,.chat-compose .send-button{width:36px;height:36px;min-height:36px;border-radius:12px}
+.chat-compose .send-button{margin:0}
+@media (max-width:760px){
+  .chat-panel .thread{gap:3px}
+  .chat-panel .thread>li.first:not(:first-child){margin-top:14px}
+  .chat-compose textarea{min-height:36px;max-height:120px}
+}
