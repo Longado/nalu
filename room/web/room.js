@@ -2217,6 +2217,18 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-req
 // 一格一格的小方块按几道正弦波起伏，近大远小排到地平线；只在没进房间的页面（.welcome）出现。
 // 减少动态时画一帧静止的海。
 (() => {
+  // 控件按整块留空，文字按每一行实际的字留空（不按整段的宽度）。
+  const KEEP_CLEAR = '.welcome :is(button, input, textarea, select, pre, img, svg)';
+  const keepRects = () => {
+    const rects = [...document.querySelectorAll(KEEP_CLEAR)].map(e => e.getBoundingClientRect());
+    const root = document.querySelector('.welcome');
+    if (root) {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.data.trim() && !n.parentElement.closest('button, pre, [hidden]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+      const range = document.createRange();
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) { range.selectNodeContents(n); rects.push(...range.getClientRects()); }
+    }
+    return rects.filter(r => r.width && r.height).map(r => [r.left - 10, r.top - 8, r.right + 10, r.bottom + 8]);
+  };
   const canvas = document.createElement('canvas');
   canvas.className = 'pixel-sea'; canvas.setAttribute('aria-hidden', 'true'); canvas.hidden = true;
   document.body.prepend(canvas);
@@ -2231,6 +2243,9 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-req
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const horizon = h * (w < 760 ? 0.3 : 0.42), rows = 46, s = t / 1000;
+    // 卡片是透明的：字、图标、输入框和按钮周围留一圈空，海从别处流过。
+    const keep = keepRects();
+    const clear = (x, y, sz) => keep.some(([l, t2, rr, b]) => x + sz > l && x < rr && y + sz > t2 && y < b);
     for (let i = 0; i < rows; i++) {
       const d = i / (rows - 1);                 // 0 at the horizon, 1 at the bottom edge
       const near = 0.25 + 0.75 * d * d;          // perspective scale
@@ -2243,8 +2258,10 @@ document.addEventListener('toggle', (e) => { if (e.target.matches?.('.manual-req
           + 0.35 * Math.sin(z * 0.8 + s * 0.6);
         const lift = wave * 9 * near;
         const a = (0.10 + 0.32 * near) * (0.55 + 0.45 * (wave + 2) / 4);
+        const px = Math.round(x), py = Math.round(y0 - lift), sz = Math.round(size);
+        if (clear(px, py, sz)) continue;
         ctx.fillStyle = `rgba(26,108,240,${a.toFixed(3)})`;
-        ctx.fillRect(Math.round(x), Math.round(y0 - lift), Math.round(size), Math.round(size));
+        ctx.fillRect(px, py, sz, sz);
       }
     }
   };
