@@ -305,3 +305,26 @@ input:focus,textarea:focus{border-color:var(--pri)}
 .manual-requests>summary{cursor:pointer;color:var(--muted,#6b7280)}
 .request-line-goal{color:var(--ink,#111);margin-right:10px}
 .request-line-goal::after{content:"";}
+
+/* 我的 AI: requests as two-line rows (what, then where it stands) */
+.req-h{display:flex;gap:8px;align-items:baseline;margin:28px 0 8px;font-size:15px}
+.req-h span{color:var(--muted,#6b7280);font-weight:400}
+.req-list{list-style:none;margin:0;padding:0}
+.req-row{display:flex;align-items:center;gap:12px;padding:10px 0}
+.req-row .request-ripple{flex:none;width:8px;height:8px;border:0;box-shadow:none}
+.req-row[data-request-state=done] .request-ripple{background:var(--done)}
+.req-row[data-request-state=failed] .request-ripple{background:var(--block)}
+.req-row[data-request-state=needs_input] .request-ripple{background:var(--waiting)}
+.req-row[data-request-state=cancelled] .request-ripple{background:var(--line,#d1d5db)}
+.req-main{all:unset;cursor:pointer;flex:1;min-width:0;display:grid;gap:2px}
+.req-topic{font-size:15px;color:var(--ink,#111);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.req-sub{font-size:13px;color:var(--muted,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.req-row[data-request-state=failed] .req-sub{color:var(--block)}
+.req-main:hover .req-topic{text-decoration:underline}
+.req-main:focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:2px;border-radius:4px}
+.req-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;align-items:start;margin-top:8px}
+.req-col .req-h{margin-top:0;padding-bottom:8px;border-bottom:1px solid var(--line,#e5e7eb)}
+.req-empty{font-size:13px;color:var(--muted,#6b7280);margin:10px 0}
+.req-col .req-row{align-items:flex-start}
+.req-col .req-row .request-ripple{margin-top:7px}
+@media (max-width:900px){.req-columns{grid-template-columns:1fr;gap:20px}}
