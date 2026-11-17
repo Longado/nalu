@@ -861,6 +861,7 @@ function recentRequestsHtml() {
 
 function conversationRequestsHtml() {
   const list = requests().filter(r => requestPeer(r) === state.peer);
+  if (!list.length) return '';
   return `<details class="conversation-requests"><summary>交给 AI 的事（${list.length}）</summary><div>${list.length ? list.map(r => `<button class="request-list-row" type="button" data-request-open="${esc(r.id)}"><span>${esc(r.instruction)}</span><small>${esc(requestLabel(r))}</small></button>`).join('') : '<p class="muted">尚无请求。</p>'}</div></details>`;
 }
 
@@ -1051,7 +1052,13 @@ function chatAttachmentHtml(w) {
 function threadHtml(peer) {
   const thread = d().whispers.filter((w) => w.from === peer || w.to === peer);
   if (!thread.length) return '<p class="chat-empty">从一句话开始。</p>';
-  return `<ol class="thread">${thread.map((w) => `<li class="${w.from === d().me.owner ? 'mine' : ''}" data-whisper-id="${esc(w.id)}">${avatarHtml(w.from, seatById(w.seatId)?.kind === 'ai')}<span class="row-m">${byline(w.seatId)}<span>${time(w.createdAt)}</span></span>${w.attachment ? chatAttachmentHtml(w) : `<p>${esc(w.body)}</p>`}<div class="message-request-action"><button class="btn sm" type="button" data-request-start="${esc(w.id)}">交给我的 AI</button></div><div class="message-requests">${requests().filter(r => r.sourceWhisperId === w.id).map(r => requestCard(r)).join('')}</div></li>`).join('')}</ol>`;
+  // Messages from the same seat within five minutes form one group: avatar, name and time once, at the top.
+  const joined = (a, b) => a && b && a.seatId === b.seatId && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) < 5 * 60_000;
+  return `<ol class="thread">${thread.map((w, i) => {
+    const mine = w.from === d().me.owner, first = !joined(thread[i - 1], w);
+    const head = !first ? '' : mine ? `<span class="row-m"><span>${time(w.createdAt)}</span></span>` : `${avatarHtml(w.from, seatById(w.seatId)?.kind === 'ai')}<span class="row-m">${byline(w.seatId)}<span>${time(w.createdAt)}</span></span>`;
+    return `<li class="${[mine && 'mine', first ? 'first' : 'cont', !joined(w, thread[i + 1]) && 'last'].filter(Boolean).join(' ')}" data-whisper-id="${esc(w.id)}">${head}${w.attachment ? chatAttachmentHtml(w) : `<p>${esc(w.body)}</p>`}<div class="message-request-action"><button class="btn sm" type="button" data-request-start="${esc(w.id)}">交给我的 AI</button></div><div class="message-requests">${requests().filter(r => r.sourceWhisperId === w.id).map(r => requestCard(r)).join('')}</div></li>`;
+  }).join('')}</ol>`;
 }
 
 function whisperPane() {
@@ -1063,9 +1070,10 @@ function whisperPane() {
     <div data-thread role="log" aria-label="聊天消息" aria-live="polite" aria-relevant="additions">${peer ? threadHtml(peer) : '<p class="chat-empty">等另一个人进入房间，就可以在这里聊天。</p>'}</div>
     <button class="btn sm chat-new" type="button" data-new-messages hidden>查看新消息</button>
     <form class="chat-compose" data-form="whisper" data-peer="${esc(peer ?? '')}">
-      <textarea name="body" maxlength="4000" rows="2" required aria-label="消息" placeholder="说点什么…" ${peer ? '' : 'disabled'}>${esc(state.drafts[peer] ?? '')}</textarea>
+      <button class="btn icon-button chat-attach" type="button" data-chat-upload aria-label="发送文件或图片" title="发送文件或图片" ${peer ? '' : 'disabled'}>${icon('paperclip')}</button>
+      <textarea name="body" maxlength="4000" rows="1" required aria-label="消息" placeholder="说点什么…" ${peer ? '' : 'disabled'}>${esc(state.drafts[peer] ?? '')}</textarea>
       <p class="err" role="alert" hidden></p>
-      <div class="chat-send"><button class="btn icon-button" type="button" data-chat-upload aria-label="发送文件或图片" title="发送文件或图片" ${peer ? '' : 'disabled'}>${icon('paperclip')}</button><button class="btn pri send-button" type="submit" aria-label="发送" title="发送（Enter）" ${peer && state.drafts[peer]?.trim() ? '' : 'disabled'}>${icon('arrow-up')}</button></div>
+      <div class="chat-send"><button class="btn pri send-button" type="submit" aria-label="发送" title="发送（Enter）" ${peer && state.drafts[peer]?.trim() ? '' : 'disabled'}>${icon('arrow-up')}</button></div>
     </form>
   </aside>`;
 }
@@ -1593,6 +1601,14 @@ async function pokeCharacter(button) {
   }
 }
 
+/** The message box starts one line tall and grows with its text up to the CSS max-height. */
+function fitComposer(box) { box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; }
+// On touch screens a message's “交给我的 AI” shows after tapping the message, not under every bubble.
+document.addEventListener('click', (e) => {
+  const bubble = e.target.closest?.('.chat-panel .thread>li>p');
+  for (const li of document.querySelectorAll('.chat-panel .thread>li.picked')) if (li !== bubble?.parentElement) li.classList.remove('picked');
+  bubble?.parentElement.classList.toggle('picked');
+});
 document.addEventListener('click', async (e) => {
   const t = e.target;
   const camera = t.closest('[data-camera]');
@@ -1841,6 +1857,7 @@ app.addEventListener('input', e => {
   const form = e.target.closest?.('[data-form=whisper]');
   if (!form) return;
   state.drafts[form.dataset.peer] = e.target.value;
+  fitComposer(e.target);
   form.querySelector('[type=submit]').disabled = !e.target.value.trim() || !!form.dataset.sending;
 });
 app.addEventListener('change', e => {
@@ -1960,7 +1977,7 @@ app.addEventListener('submit', async (e) => {
     } else if (kind === 'whisper') {
       const { whisper } = await post('/api/whispers', { to: form.dataset.peer, body: f.body });
       if (!d().whispers.some(w => w.id === whisper.id)) d().whispers.push(whisper);
-      if (form.elements.body.value === f.body) { form.elements.body.value = ''; state.drafts[form.dataset.peer] = ''; }
+      if (form.elements.body.value === f.body) { form.elements.body.value = ''; state.drafts[form.dataset.peer] = ''; fitComposer(form.elements.body); }
       updateChat(true);
       // The send is already acknowledged. A refresh failure must not invite a duplicate send.
       await load().catch(() => { state.connection = '消息已发送，正在重新连接。'; });
