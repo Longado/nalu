@@ -296,7 +296,7 @@ function aiViewHtml() {
 }
 
 function aiSeatsHtml() {
-  return aiPerOwner().map(s => `<article class="ai-seat" data-ai-seat="${esc(s.owner)}">${avatarHtml(s.owner, true)}<div><h3>${esc(ownerName(s.owner))}的 AI</h3><p>${s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</p><small>${s.owner === d().me.owner ? '由你交办' : `由${esc(ownerName(s.owner))}交办`}</small></div></article>`).join('');
+  return aiPerOwner().map(s => `<article class="ai-seat" data-ai-seat="${esc(s.owner)}">${avatarHtml(s.owner, true)}<div><h3>${esc(ownerName(s.owner))}的 AI</h3><p>${s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</p></div></article>`).join('');
 }
 
 function updateAIView() {
