@@ -5,7 +5,7 @@
 <p align="center">两三个人一起读书、做项目、互相交代事情时用：聊天、共同笔记、把事交给自己的 AI，再有一座会慢慢长东西的小岛。</p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="许可证 MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue" alt="许可证 AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/server-macOS%20%7C%20Linux-lightgrey" alt="服务端在 macOS 和 Linux 上运行过">
   <img src="https://img.shields.io/badge/Node.js-22.18%2B-green" alt="需要 Node.js 22.18 或更新">
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="项目状态 alpha">
@@ -194,4 +194,4 @@ npm run demo          # 本机试用，端口用 ROOM_PREVIEW_PORT 改
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Yutai Lin。图标、贴图和 three.js 的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[AGPL-3.0](LICENSE) © 2026 Yutai Lin。可以自由使用、修改和自己部署；改过的版本拿去对外提供网络服务，要按同样的许可公开源码。2026-11-20 之前发布的版本仍是 MIT。图标、贴图和 three.js 的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

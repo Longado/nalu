@@ -9,4 +9,4 @@
 | [Model Context Protocol TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | npm dependency | MIT |
 | [Zod](https://github.com/colinhacks/zod) | npm dependency | MIT |
 
-Everything else, including the 3D scenes, characters and the Nalu mark, was made for this project and is under the MIT license in `LICENSE`.
+Everything else, including the 3D scenes, characters and the Nalu mark, was made for this project and is under the GNU Affero General Public License v3.0 in `LICENSE`.

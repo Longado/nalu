@@ -5,7 +5,7 @@
 <p align="center">For two or three people reading, building or handing things to each other: chat, shared notes, work you pass to your own AI, and a small island that slowly grows things.</p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue" alt="License AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/server-macOS%20%7C%20Linux-lightgrey" alt="Server has run on macOS and Linux">
   <img src="https://img.shields.io/badge/Node.js-22.18%2B-green" alt="Needs Node.js 22.18 or newer">
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Project status alpha">
@@ -194,4 +194,4 @@ npm run demo          # local demo; change the port with ROOM_PREVIEW_PORT
 
 ## License
 
-[MIT](LICENSE) © 2026 Yutai Lin. Licenses for icons, textures and three.js are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[AGPL-3.0](LICENSE) © 2026 Yutai Lin. You can use, modify and self-host it freely; if you offer a modified version as a network service, you must publish its source under the same license. Versions released before 2026-11-20 remain MIT. Licenses for icons, textures and three.js are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
