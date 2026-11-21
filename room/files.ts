@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { extname } from 'node:path';
 
-export const MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+/** Files live inside the SQLite database on a 30 GB disk that also keeps deploy backups. */
+export const MAX_ROOM_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export interface Attachment { name: string; mime: string; size: number }
 export interface RoomFile extends Attachment { data: Buffer }
 export class FileError extends Error {}
@@ -9,7 +11,7 @@ export class FileError extends Error {}
 function inspectBounds(name: string, data: Buffer) {
   if (!name || name.length > 180 || /[\\/\x00-\x1f\x7f]/.test(name)) throw new FileError('文件名不正确或太长');
   if (!data.length) throw new FileError('文件是空的');
-  if (data.length > MAX_FILE_BYTES) throw new FileError('单个文件不能超过 8 MB');
+  if (data.length > MAX_FILE_BYTES) throw new FileError('单个文件不能超过 25 MB');
 }
 
 /** File names and bytes are untrusted. Only these passive formats are served or passed to the AI. */
@@ -31,8 +33,8 @@ export function inspectFile(name: string, data: Buffer): Attachment {
   return { name, mime, size: data.length };
 }
 
-/** Chat keeps unknown formats as download-only bytes; the shared-material allowlist stays unchanged. */
-export function inspectChatFile(name: string, data: Buffer): Attachment {
+/** Shared materials and chat accept any format; formats outside the readable list are kept as download-only bytes. */
+export function inspectUpload(name: string, data: Buffer): Attachment {
   const ext = extname(name).toLowerCase();
   if (['.png', '.jpg', '.jpeg', '.webp', '.pdf', '.txt', '.md', '.csv', '.json', '.log'].includes(ext)) return inspectFile(name, data);
   inspectBounds(name, data);

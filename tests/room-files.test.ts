@@ -90,15 +90,40 @@ test('图片返回 MCP 图像内容；PDF 同时给文字与页面图，扫描�
   }
 });
 
-test('上传拒绝未登录、跨站、伪装图片、不支持类型、非 UTF8 和超大文件，不留下分享', async t => {
+test('上传拒绝未登录、跨站、伪装图片、非 UTF8 和超大文件，不留下分享', async t => {
   const { base, room, upload } = await setup(t);
   assert.equal((await fetch(`${base}/api/files`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' })).status, 401);
   assert.equal((await upload('a.txt', Buffer.from('hello'), { origin: 'http://other.test' })).status, 403);
-  for (const [name, data] of [['x.png', Buffer.from('<script>bad</script>')], ['x.html', Buffer.from('html')], ['x.txt', Buffer.from([0xff, 0xfe])], ['../x.txt', Buffer.from('x')]] as const) {
+  for (const [name, data] of [['x.png', Buffer.from('<script>bad</script>')], ['x.txt', Buffer.from([0xff, 0xfe])], ['../x.txt', Buffer.from('x')]] as const) {
     assert.equal((await upload(name, data)).status, 400, name);
   }
-  assert.equal((await upload('big.txt', Buffer.alloc(8 * 1024 * 1024 + 1, 65))).status, 413);
+  assert.equal((await upload('big.txt', Buffer.alloc(25 * 1024 * 1024 + 1, 65))).status, 413);
   assert.equal(room.items().length, 0);
+});
+
+test('共同资料什么格式都能放：Office、压缩包、网页只当下载文件，不在页面里打开', async t => {
+  const { room, upload, cookie, base } = await setup(t);
+  for (const name of ['方案.docx', '预算.xlsx', '素材.zip', '页面.html', '图形.svg']) {
+    const bytes = Buffer.from('download-only: <script>x</script>');
+    const r = await upload(name, bytes);
+    assert.equal(r.status, 201, name);
+    const id = ((await r.json()) as any).item.id;
+    const got = await fetch(`${base}/api/files/${id}`, { headers: { cookie } });
+    assert.equal(got.headers.get('content-type'), 'application/octet-stream');
+    assert.match(got.headers.get('content-disposition')!, /^attachment/);
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), bytes);
+  }
+  assert.equal(room.items().length, 5);
+});
+
+test('整个房间的文件有总上限，满了就拒收并说清楚', t => {
+  const room = new Room(':memory:');
+  t.after(() => room.db.close());
+  const mia = room.seatByToken(room.invite('Mia').human)!;
+  room.shareFile(mia.id, '旧.txt', Buffer.from('x'));
+  room.db.exec(`UPDATE attachments SET size = ${2 * 1024 ** 3}`);
+  assert.throws(() => room.shareFile(mia.id, '新.txt', Buffer.from('y')), /文件空间满了/);
+  assert.equal(room.items().length, 1);
 });
 
 test('成员可以页内读文本和 PDF，预览与原文件分开并保留访问边界', async t => {

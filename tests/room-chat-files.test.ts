@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Room } from '../room/store.ts';
-import { inspectChatFile, inspectFile } from '../room/files.ts';
+import { inspectUpload } from '../room/files.ts';
 import { createRoomServer } from '../room/server.ts';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXZkAAAAASUVORK5CYII=', 'base64');
@@ -100,10 +100,9 @@ test('同发送席位同提交号只产生一条消息，不同目标或文件�
   assert.equal(f.room.items().length, 0);
 });
 
-test('聊天支持GIF及普通下载文件，保持8MiB和已知格式校验，不放宽共享上传', async t => {
+test('聊天支持GIF及普通下载文件，保持25MiB和已知格式校验', async t => {
   const f = await fixture(t);
-  assert.equal(inspectChatFile('动图.gif', gif).mime, 'image/gif');
-  assert.throws(() => inspectFile('动图.gif', gif));
+  assert.equal(inspectUpload('动图.gif', gif).mime, 'image/gif');
   for (const name of ['合同.docx', '表格.xlsx', '演示.pptx', '资料.zip', '页面.html', '图形.svg']) {
     const bytes = Buffer.from('download-only: <script>private-test</script>');
     const upload = await f.upload(name, bytes);
@@ -119,7 +118,7 @@ test('聊天支持GIF及普通下载文件，保持8MiB和已知格式校验，�
   for (const [name, bytes] of [['假.png', Buffer.from('not-png')], ['假.gif', Buffer.from('GIF89a')], ['坏.txt', Buffer.from([255])], ['../逃逸.zip', Buffer.from('zip')]] as const) {
     assert.equal((await f.upload(name, bytes)).status, 400, name);
   }
-  assert.equal((await f.upload('大文件.zip', Buffer.alloc(8 * 1024 * 1024 + 1))).status, 413);
+  assert.equal((await f.upload('大文件.zip', Buffer.alloc(25 * 1024 * 1024 + 1))).status, 413);
   assert.equal((await f.upload('跨站.txt', Buffer.from('x'), randomUUID(), f.humans[1].owner, f.cookies[0], { origin: 'https://other.test' })).status, 403);
   assert.equal((await f.upload('编号.txt', Buffer.from('x'), 'not-a-uuid')).status, 400);
   assert.equal(f.room.whispers(f.humans[0].owner).length, before);
