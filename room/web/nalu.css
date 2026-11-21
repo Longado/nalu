@@ -110,6 +110,11 @@ input:focus,textarea:focus{border-color:var(--pri)}
 .request-source:hover{background:var(--selected)}
 .request-compose{padding:18px;border:1px solid var(--rule);border-radius:16px;background:var(--chat-surface)}
 .request-compose h3{font-size:16px}
+.request-target{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;border:0;font-size:13px}
+.request-target legend{width:100%;padding:0;margin-bottom:4px;font-size:12px;color:var(--ink-2)}
+.request-compose .request-target label{display:flex;align-items:center;gap:6px;font-size:13px}
+.request-target input{flex:none;width:16px;height:16px;min-height:0;margin:0;padding:0;accent-color:var(--pri)}
+.request-target small{margin-left:4px;color:var(--ink-3);font-size:12px}
 .request-original-message{display:grid;gap:8px;min-width:0}
 .request-original-message blockquote{margin:0;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .request-source-preview{display:flex;align-items:center;gap:12px;min-width:0}
@@ -148,6 +153,13 @@ input:focus,textarea:focus{border-color:var(--pri)}
 .request-inbox-actions .btn{min-height:36px}
 .request-inbox-list>li{padding-block:16px}
 .chat-compose{width:calc(100% - 112px);max-width:900px;margin:12px auto 24px}
+.reply-draft{display:grid;gap:6px;width:calc(100% - 112px);max-width:900px;margin:8px auto 0;padding:12px 14px;border:1px solid var(--rule-2);border-radius:16px;background:var(--chat-surface)}
+.reply-draft header{display:flex;align-items:baseline;gap:10px;min-width:0}
+.reply-draft header strong{font-size:13px;flex:none}
+.reply-draft header small{color:var(--ink-3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reply-draft>p{margin:0;font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.reply-draft .acts{margin:0}
+.reply-draft>p.reply-draft-note{font-size:12px;color:var(--ink-2)}
 .chat-panel .thread>li>.message-requests{max-width:660px}
 .chat-panel .thread>li.mine>.message-requests{justify-self:end}
 .chat-panel .thread .request-card>header>strong{font-size:14px}
@@ -221,6 +233,7 @@ input:focus,textarea:focus{border-color:var(--pri)}
   .chat-panel .thread{gap:22px}
   .chat-panel .thread>li>p{max-width:92%;padding:9px 13px}
   .chat-compose{width:calc(100% - 24px);margin:6px 12px 12px;padding:7px;border-radius:16px}
+  .reply-draft{width:calc(100% - 24px);margin:6px 12px 0;padding:10px 12px}
   .request-card{padding:14px;border-radius:16px}
   .request-card>header>strong{font-size:16px}
   .request-compose{margin:0 12px;padding:14px;border-radius:16px}
@@ -372,3 +385,37 @@ h1.nalu-word img{display:block;height:auto}
 /* Login card is see-through: the sea shows everywhere except around text and inputs */
 .welcome.auth-page,.welcome{background:transparent;border-color:transparent}
 .welcome input,.welcome textarea{background:var(--surface)}
+/* Messages your own AI sent for you: same side as yours, but visibly not typed by you. */
+.chat-panel .thread>li.mine.by-ai>p{background:var(--surface-2);color:var(--ink);border:1px dashed var(--rule-2)}
+.chat-panel .thread .by-ai{font-weight:600;color:var(--ink-2);margin-right:6px}
+.im-draft-flag{font-weight:600;color:var(--ink)}
+.chat-panel .thread>li.sending>p{opacity:.65}
+.chat-panel .thread>li.sending>.send-state{justify-self:end;grid-column:1/-1;font-size:12px;color:var(--ink-3)}
+.decline-reason{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.decline-reason input{flex:1 1 160px;min-width:0}
+/* A friend using the AI on someone's computer. */
+.chat-remote{margin-left:auto;white-space:nowrap}
+.remote-session{margin:0 24px 12px;padding:14px 16px;border:1px solid var(--rule-2);border-radius:14px;background:var(--surface);display:grid;gap:10px}
+.remote-session header strong{font-size:14px}
+.remote-session blockquote{margin:0;padding-left:10px;border-left:3px solid var(--rule-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.remote-note{margin:0;font-size:13px;color:var(--ink-2)}
+.remote-session textarea{width:100%;resize:vertical}
+.remote-session .acts{display:flex;gap:8px;flex-wrap:wrap}
+.remote-turns{list-style:none;margin:0;padding:0;display:grid;gap:10px;max-height:46vh;overflow:auto}
+.remote-turns small{display:block;font-size:12px;color:var(--ink-3);margin-bottom:2px}
+.remote-turns .remote-guest p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.remote-turns .body{overflow-wrap:anywhere}
+.remote-turns .remote-ai .body,.remote-turns .remote-error .body{padding:10px 12px;border-radius:10px;background:var(--surface-2)}
+.remote-turns .remote-error .body{border:1px dashed var(--rule-2)}
+.remote-busy{font-size:13px;color:var(--ink-2)}
+.remote-approvals{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.remote-approvals li{padding:10px 12px;border-radius:10px;border:1px solid var(--rule-2);font-size:13px;display:grid;gap:8px}
+.remote-approvals p{margin:0}
+.remote-approvals code{overflow-wrap:anywhere}
+.remote-rules summary{cursor:pointer;font-size:13px;color:var(--ink-2)}
+.remote-rules form{display:grid;gap:8px;margin-top:8px;font-size:13px}
+.remote-rules label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.remote-rules input[type=number]{width:5em}
+.remote-rules input[type=checkbox]{width:auto;margin:0}
+.remote-rules .acts{justify-content:flex-start}
+@media (max-width:720px){.remote-session{margin:0 12px 10px}.chat-remote{font-size:0;gap:0}.chat-remote .ui-icon{font-size:initial}}

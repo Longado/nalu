@@ -34,9 +34,10 @@ import {Room} from './room/store.ts';
 import {createRoomServer} from './room/server.ts';
 const old=new DatabaseSync(process.argv[2]);
 const quote=s=>'"'+s.replaceAll('"','""')+'"';
-const snapshots=old.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(({name})=>({name,columns:old.prepare(`PRAGMA table_info(${quote(name)})`).all().map(c=>c.name),rows:old.prepare(`SELECT * FROM ${quote(name)}`).all().map(r=>JSON.stringify(r)).sort()}));old.close();
+// File bytes are compared by length and sha256 column, not loaded whole: the VM has 1 GB of memory.
+const snapshots=old.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(({name})=>{const columns=old.prepare(`PRAGMA table_info(${quote(name)})`).all().map(c=>c.type.toUpperCase()==='BLOB'?`length(${quote(c.name)})`:quote(c.name));return {name,columns,rows:old.prepare(`SELECT ${columns.join(',')} FROM ${quote(name)}`).all().map(r=>JSON.stringify(r)).sort()};});old.close();
 const room=new Room(process.argv[2]);
-for(const {name,columns,rows} of snapshots)assert.deepEqual(room.db.prepare(`SELECT ${columns.map(quote).join(',')} FROM ${quote(name)}`).all().map(r=>JSON.stringify(r)).sort(),rows,`Existing rows changed in ${name}`);
+for(const {name,columns,rows} of snapshots)assert.deepEqual(room.db.prepare(`SELECT ${columns.join(',')} FROM ${quote(name)}`).all().map(r=>JSON.stringify(r)).sort(),rows,`Existing rows changed in ${name}`);
 const server=createRoomServer(room,{name:'Deployment check',publicUrl:'http://localhost',trustProxy:false});await new Promise(r=>server.listen(0,'127.0.0.1',r));
 try{const base=`http://127.0.0.1:${server.address().port}`;assert.equal((await fetch(base)).status,200);assert.equal((await fetch(base+'/api/room')).status,401);
 const seat=room.seats().find(s=>s.kind==='human');assert.ok(seat);const cookie='room='+room.createWebSession(seat.id);

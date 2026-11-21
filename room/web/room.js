@@ -78,6 +78,11 @@ const ownerIndex = (owner) => Math.max(0, d().people.indexOf(owner));
 const tone = (owner) => TONES[ownerIndex(owner) % TONES.length];
 // 一个人可以连好几个 AI；对外按人算，用最近来过的那个代表他的 AI。
 const aisOf = (owner, seats = d().seats) => seats.filter(s => s.kind === 'ai' && s.owner === owner).sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
+const aiTitle = s => s?.label || 'AI';
+// A second AI reads the result and says whether it holds up; the person decides what to do with that.
+const reviewerName = r => aiTitle(seatById(r.review?.aiSeatId));
+const reviewNote = r => !r.review || r.status !== 'done' ? '' : r.review.state === 'waiting' ? `等 ${reviewerName(r)} 审阅` : r.review.verdict === 'ok' ? `${reviewerName(r)} 审过：可以用` : `${reviewerName(r)} 提了修改意见`;
+const reviseButton = (r, label = '按意见再改') => ownRequest(r) && r.status === 'done' && r.review?.state === 'done' ? `<button class="btn sm" type="button" data-request-action="revise" data-request-id="${esc(r.id)}">${label}</button>` : '';
 const aiPerOwner = () => [...new Set(d().seats.filter(s => s.kind === 'ai').map(s => s.owner))].map(o => aisOf(o)[0]);
 const seatById = (id) => d().seats.find((s) => s.id === id) ?? d().authors?.find((s) => s.id === id);
 const ownerName = owner => {
@@ -292,11 +297,11 @@ function aiListHtml() {
 }
 
 function aiViewHtml() {
-  return `<section class="ai-view" aria-label="AI 接入与状态" hidden><header class="view-head"><h2>我的 AI</h2><button class="btn" type="button" data-connect>连接我的 AI</button></header><div class="ai-content"><div class="ai-seats">${aiSeatsHtml()}</div><section class="ai-connection" data-ai-connect-content ${state.connect ? '' : 'hidden'}>${state.connect ? connectPane() : ''}</section><section class="request-list" data-ai-requests aria-label="我的 AI 请求">${myRequestsHtml()}</section></div></section>`;
+  return `<section class="ai-view" aria-label="AI 接入与状态" hidden><header class="view-head"><h2>我的 AI</h2><button class="btn" type="button" data-connect>连接我的 AI</button><button class="btn sm" type="button" data-ai-full>展开</button><button class="btn icon-button" type="button" data-ai-close aria-label="收起我的 AI" title="收起（Esc）">${icon('x')}</button></header><div class="ai-content"><div class="ai-seats">${aiSeatsHtml()}</div><section class="ai-connection" data-ai-connect-content ${state.connect ? '' : 'hidden'}>${state.connect ? connectPane() : ''}</section><section class="request-list" data-ai-requests aria-label="我的 AI 请求">${myRequestsHtml()}</section></div></section>`;
 }
 
 function aiSeatsHtml() {
-  return aiPerOwner().map(s => `<article class="ai-seat" data-ai-seat="${esc(s.owner)}">${avatarHtml(s.owner, true)}<div><h3>${esc(ownerName(s.owner))}的 AI</h3><p>${s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</p></div></article>`).join('');
+  return d().seats.filter(s => s.kind === 'ai').sort((a, b) => a.owner.localeCompare(b.owner) || (b.lastSeen ?? '').localeCompare(a.lastSeen ?? '')).map(s => `<article class="ai-seat" data-ai-seat="${esc(s.owner)}">${avatarHtml(s.owner, true)}<div><h3>${esc(ownerName(s.owner))}的 ${esc(aiTitle(s))}</h3><p>${s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : s.lastSeen ? `最近来过 ${time(s.lastSeen)}` : '尚未连接'}</p></div></article>`).join('');
 }
 
 function updateAIView() {
@@ -312,10 +317,14 @@ function syncSection() {
   app.dataset.mobileThread = String(state.mobileThread);
   for (const button of app.querySelectorAll('.im-rail [data-section]')) button.setAttribute('aria-current', button.dataset.section === state.section ? 'page' : 'false');
   for (const context of app.querySelectorAll('[data-context]')) context.hidden = context.dataset.context !== state.section;
+  // 资料可以开在聊天或 AI 旁边：那时栏目不变，聊天照旧在
+  const dock = currentDock();
+  app.dataset.dock = dock || 'false';
+  const shown = { messages: state.section === 'messages', ai: state.section === 'ai' || dock === 'ai', materials: state.workspaceOpen && (dock === 'materials' || state.section === 'materials'), room: state.section === 'room' };
   const views = { messages: '.chat-panel', ai: '.ai-view', materials: '.workbench', room: '.room-side' };
   for (const [section, selector] of Object.entries(views)) {
     const node = app.querySelector(selector);
-    if (node) node.hidden = section !== state.section || section === 'materials' && !state.workspaceOpen;
+    if (node) node.hidden = !shown[section];
   }
   for (const button of app.querySelectorAll('.im-material-nav [data-tab]')) button.setAttribute('aria-current', String(button.dataset.tab === state.tab ? 'page' : 'false'));
   for (const button of app.querySelectorAll('[data-message-filter]')) button.setAttribute('aria-pressed', String(button.dataset.messageFilter === state.messageFilter));
@@ -333,6 +342,39 @@ function paintRoomInvitation() {
   if (incoming) banner.innerHTML = `<button type="button" data-section="room">${icon('ball')}<span>${esc(ownerName(game.players[0]))}邀请你抛接球</span>${icon('arrow-up')}</button>`;
 }
 
+/** 资料能不能开在当前画面旁边，不用换栏目。手机上只有已经点进一段对话时才行。 */
+function canDock() {
+  return state.section === 'ai' || state.section === 'messages' && (!matchMedia('(max-width:760px)').matches || state.mobileThread);
+}
+
+/** 现在开在旁边的是什么：资料、我的 AI，或者没有。两样不同时开。 */
+function currentDock() {
+  if (!canDock()) return '';
+  if (state.workspaceOpen) return 'materials';
+  return state.section === 'messages' && state.aiDock ? 'ai' : '';
+}
+const aiVisible = () => state.section === 'ai' || app.dataset.dock === 'ai';
+function refreshAiLists() {
+  void refreshSavedBatchPage();
+  if (requestInbox.fetched && !requestInbox.error && (!requestInbox.complete || requestInbox.version !== state.version)) void loadRequestInbox();
+}
+function hideWorkbench() {
+  if (!state.workspaceOpen) return;
+  state.workspaceOpen = false;
+  app.querySelector('.tabs').outerHTML = tabsHtml();
+}
+/** 「我的 AI」开在聊天旁边。 */
+function openAiDock() {
+  hideWorkbench();
+  state.aiDock = true;
+  syncSection(); syncWorkspace(); refreshAiLists();
+}
+function closeAiDock() {
+  state.aiDock = false;
+  syncSection(); syncWorkspace();
+  app.querySelector('.chat-panel textarea')?.focus({ preventScroll: true });
+}
+
 function changeSection(section) {
   state.section = section;
   if (section === 'materials') state.workspaceOpen = true;
@@ -341,8 +383,7 @@ function changeSection(section) {
   syncWorkspace();
   if (section === 'room') attachLiveIsland();
   if (section === 'messages') markSeen().catch(() => { state.unreadPending = true; });
-  if (section === 'ai') void refreshSavedBatchPage();
-  if (section === 'ai' && requestInbox.fetched && !requestInbox.error && (!requestInbox.complete || requestInbox.version !== state.version)) void loadRequestInbox();
+  if (section === 'ai') refreshAiLists();
 }
 
 function attachMeMenu() {
@@ -436,7 +477,7 @@ function taskPane() {
 // ---------- 分享 ----------
 
 function shareList() {
-  const add = '<button class="btn sm" type="button" data-compose>写一条</button><button class="btn pri sm" type="button" data-upload>添加</button><p class="upload-help">单个文件最多 8 MB，两个人和各自的 AI 都能读。</p>';
+  const add = '<button class="btn sm" type="button" data-compose>写一条</button><button class="btn pri sm" type="button" data-upload>添加</button><p class="upload-help">什么格式都能放，单个最多 25 MB。图片、PDF、文本两个人和各自的 AI 都能读，其他格式可以下载。</p>';
   if (!d().items.length) return `<div class="list-h">${add}</div><p class="empty">把文件拖进房间，或写下想分享的内容。</p>`;
   return `<div class="list-h">${add}</div><ol class="feed">${d().items.map((it) => `<li><button type="button" class="row${state.open === it.id ? ' on' : ''}" data-open="${esc(it.id)}">
       ${it.attachment?.mime.startsWith('image/') ? `<img class="file-thumb" src="/api/files/${encodeURIComponent(it.id)}" alt="" loading="lazy">` : ''}
@@ -473,6 +514,7 @@ function markdownText(text) {
   flush(); return blocks.join('');
 }
 
+const canPreview = file => file.mime === 'application/pdf' || file.mime.startsWith('text/');
 function fileContentHtml(item) {
   const preview = state.filePreview?.id === item.id ? state.filePreview : null;
   if (!preview || preview.loading) return '<p class="muted" role="status">正在打开正文…</p>';
@@ -484,7 +526,7 @@ function fileContentHtml(item) {
 
 async function loadFilePreview(page = 1) {
   const item = state.detail?.item;
-  if (!item?.attachment || item.attachment.mime.startsWith('image/')) return;
+  if (!item?.attachment || !canPreview(item.attachment)) return;
   const preview = state.filePreview = { id: item.id, page, loading: true };
   const paint = () => {
     const node = app.querySelector(`[data-file-content="${item.id}"]`);
@@ -514,7 +556,7 @@ function sharePane() {
     <h2>${esc(item.title)}</h2>
     <p class="row-m">${byline(item.seatId)}<span>${time(item.createdAt)}</span></p>
     ${item.link ? `<p><a class="link" href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">${esc(item.link)}</a></p>` : ''}
-    ${item.attachment ? `<div class="file-preview"><p class="file-info">${esc(item.attachment.mime === 'application/pdf' ? 'PDF' : item.attachment.mime.startsWith('image/') ? '图片' : '文本')} ${fileSize(item.attachment.size)} <a href="/api/files/${encodeURIComponent(item.id)}" download="${esc(item.attachment.name)}">下载原文件</a></p>${item.attachment.mime.startsWith('image/') ? `<a href="/api/files/${encodeURIComponent(item.id)}" target="_blank" rel="noopener"><img src="/api/files/${encodeURIComponent(item.id)}" alt="${esc(item.attachment.name)}"></a>` : `<section data-file-content="${item.id}" aria-label="文件正文">${fileContentHtml(item)}</section>`}</div>` : ''}
+    ${item.attachment ? `<div class="file-preview"><p class="file-info">${esc(item.attachment.mime === 'application/pdf' ? 'PDF' : item.attachment.mime.startsWith('image/') ? '图片' : item.attachment.mime.startsWith('text/') ? '文本' : '文件')} ${fileSize(item.attachment.size)} <a href="/api/files/${encodeURIComponent(item.id)}" download="${esc(item.attachment.name)}">下载原文件</a></p>${item.attachment.mime.startsWith('image/') ? `<a href="/api/files/${encodeURIComponent(item.id)}" target="_blank" rel="noopener"><img src="/api/files/${encodeURIComponent(item.id)}" alt="${esc(item.attachment.name)}"></a>` : canPreview(item.attachment) ? `<section data-file-content="${item.id}" aria-label="文件正文">${fileContentHtml(item)}</section>` : '<p class="muted">这个格式不能在网页里预览，下载后用自己的软件打开。</p>'}</div>` : ''}
     <div class="body">${esc(item.body)}</div>
     <h3>回复</h3>
     <div data-replies>${repliesHtml(replies)}</div>
@@ -582,9 +624,13 @@ function docPane() {
 const REQUEST_STATUS = { pending: '待接收', working: '处理中', needs_input: '需补充', cancel_requested: '等待停止确认', done: '已返回', failed: '失败', cancelled: '已撤回 / 已停止' };
 // watch asks the room every 20 seconds with the AI key, so an AI seen in the last two minutes will pick the request up by itself.
 const pendingNote = (r, mine) => {
-  if (!mine) return '等对方的 AI 领取。';
-  const target = seatById(r.targetAiSeatId), seen = target ? aisOf(target.owner)[0]?.lastSeen : null;
-  if (seen && Date.now() - Date.parse(seen) < 2 * 60_000) return '你的 AI 在线，马上会领取。';
+  if (awaitingThem(r)) return `等${ownerName(r.targetOwner)}同意，同意后对方的 AI 才开始做。`;
+  if (awaitingMe(r)) return `${ownerName(r.requestedBy)}想请你的 AI 做这件事，你点“接”才开始。`;
+  if (!mine && !myAiRequest(r)) return '等对方的 AI 领取。';
+  const target = seatById(r.targetAiSeatId), seen = target ? (r.pinnedAi ? target.lastSeen : aisOf(target.owner)[0]?.lastSeen) : null;
+  // Only Claude Code and Codex have watch to wake them; any other AI picks work up when its owner asks it to look.
+  if (r.pinnedAi && target && !['Claude Code', 'Codex'].includes(target.label ?? '')) return `交给了你的 ${aiTitle(target)}。它不会自己来领：在 ${aiTitle(target)} 里说一句“看看房间有什么新的”。`;
+  if (seen && Date.now() - Date.parse(seen) < 2 * 60_000) return `你的 ${r.pinnedAi ? aiTitle(target) : 'AI'} 在线，马上会领取。`;
   return `你的 AI 现在不在线${seen ? `（最近 ${time(seen)}）` : ''}。电脑开着并装了自动接活就会自己做；也可以在 AI 里说一句“看看房间有什么新的”。`;
 };
 const requestLabel = r => r.status === 'cancelled' ? (r.history?.some(h => h.kind === 'cancel_ack') ? '已停止' : '已撤回') : REQUEST_STATUS[r.status] ?? r.status;
@@ -592,6 +638,15 @@ const requestPeer = r => r.sourceSnapshot.from === d().me.owner ? r.sourceSnapsh
 const requests = () => [...new Map([...requestCache.values(), ...(d().requests ?? [])].map(r => [r.id, r])).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 const requestById = id => requests().find(r => r.id === id);
 const ownRequest = r => r.createdBy === d().me.id;
+// Work can go to your own AI or to the AI of the person you're chatting with; theirs starts only after they accept.
+const myAiRequest = r => (r.targetOwner ?? d().me.owner) === d().me.owner;
+const awaitingMe = r => r.status === 'pending' && !r.acceptedAt && r.targetOwner === d().me.owner && !ownRequest(r);
+const awaitingThem = r => r.status === 'pending' && !r.acceptedAt && ownRequest(r);
+// "不接" first opens a one-line reason box; the friend sees the reason with the notice.
+let decliningRequest = null;
+const acceptButtons = r => decliningRequest === r.id
+  ? `<span class="decline-reason"><input data-decline-reason="${esc(r.id)}" maxlength="500" placeholder="说一句原因（可不填）" aria-label="不接的原因"><button class="btn sm" type="button" data-request-action="decline" data-request-id="${esc(r.id)}">确认不接</button><button class="btn sm" type="button" data-decline-cancel>算了</button></span>`
+  : `<button class="btn sm pri" type="button" data-request-action="accept" data-request-id="${esc(r.id)}">接</button><button class="btn sm" type="button" data-decline-start="${esc(r.id)}">不接</button>`;
 const requestQuestion = r => [...(r.history ?? [])].reverse().find(h => h.kind === 'question');
 const requestAnswered = r => {
   const events = r.history ?? [];
@@ -726,7 +781,7 @@ function syncRequestInbox(records) {
   requestInbox.items = requestInbox.items.map(r => changed.get(r.id) ?? r).filter(r => ownRequest(r) && r.status === 'pending');
   if (requestInbox.version !== state.version) {
     requestInbox.complete = false;
-    if (!requestInbox.error && (state.section === 'ai' || requestInbox.selected.size)) void loadRequestInbox();
+    if (!requestInbox.error && (aiVisible() || requestInbox.selected.size)) void loadRequestInbox();
   }
 }
 
@@ -803,7 +858,7 @@ function loadRequestInbox() {
     } finally {
       inbox.loading = false; inbox.promise = null;
       paintRequests();
-      if (succeeded && state.version !== runVersion && (state.section === 'ai' || inbox.selected.size)) void loadRequestInbox();
+      if (succeeded && state.version !== runVersion && (aiVisible() || inbox.selected.size)) void loadRequestInbox();
     }
   })();
   return inbox.promise;
@@ -845,14 +900,16 @@ const requestBackLabel = r => r.sourceSnapshot.attachment ? (r.sourceSnapshot.at
 
 // One line per request in chat and lists: who, what happened, one action. Everything else lives in the request dialog.
 function requestLine(r, withGoal = false) {
-  const mine = ownRequest(r), ai = mine ? '你的 AI ' : `${seatById(r.targetAiSeatId)?.name ?? 'AI'} `;
+  const who = r.pinnedAi || r.status !== 'pending' ? aiTitle(seatById(r.targetAiSeatId)) : 'AI';
+  const mine = ownRequest(r), ai = myAiRequest(r) ? `你的 ${who} ` : `${ownerName(r.targetOwner)}的 ${who} `;
   const docTitle = r.resultDocId ? d().docs.find(doc => doc.id === r.resultDocId)?.title : null;
   const [text, action] = {
-    pending: [mine ? pendingNote(r, mine).split('。')[0] : `等${ai.trim()}领取`, null],
+    pending: awaitingMe(r) ? [`${ownerName(r.requestedBy)}想请你的 AI 做：${r.instruction.slice(0, 30)}`, acceptButtons(r)]
+      : [mine || myAiRequest(r) ? pendingNote(r, mine).split(/[。，]/)[0] : `等${ai.trim()}领取`, null],
     working: [`${ai}正在做`, null],
-    needs_input: [requestAnswered(r) ? `已回答，${ai}正在接着做` : `${ai}在问你：${questionText(r)}`, requestAnswered(r) || !mine ? null : `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>`],
+    needs_input: [requestAnswered(r) ? `已回答，${ai}正在接着做` : `${ai}在问${mine ? '你' : ownerName(r.requestedBy)}：${questionText(r)}`, requestAnswered(r) || !mine ? null : `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>`],
     cancel_requested: ['正在停下', null],
-    done: [`${ai}整理好了《${docTitle ?? r.resultSummary ?? '共同笔记'}》`, `<button class="btn sm" type="button" data-request-result="${esc(r.id)}">打开</button>`],
+    done: [`${ai}整理好了${(t => t.startsWith('《') ? t : `《${t}》`)(docTitle ?? r.resultSummary ?? '共同笔记')}${reviewNote(r) ? `，${reviewNote(r)}` : ''}`, `<button class="btn sm" type="button" data-request-result="${esc(r.id)}">打开</button>${r.review?.verdict === 'changes' ? reviseButton(r) : ''}`],
     failed: [`没做成：${(r.errorMessage || '这次没完成').split(/[：:。]/)[0]}`, mine ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>` : null],
     cancelled: [requestLabel(r), null],
   }[r.status] ?? [requestLabel(r), null];
@@ -866,7 +923,9 @@ function requestCard(r, detailed = false) {
   const extra = r.inputShareId ? `<button type="button" class="request-source" data-request-file="${esc(r.inputShareId)}">${icon('files')}${esc(fileName)}</button>` : '';
   const input = original + extra || (r.sourceSnapshot.attachment ? '' : '<p class="request-note">无附件</p>');
   const controls = [];
-  if (r.status === 'pending') {
+  if (awaitingMe(r)) controls.push(acceptButtons(r));
+  else if (awaitingThem(r)) controls.push(`<button class="btn sm" type="button" data-request-action="withdraw" data-request-id="${esc(r.id)}">撤回</button>`);
+  else if (r.status === 'pending') {
     if (mine) controls.push(`<button class="btn sm" type="button" data-request-copy="${esc(r.id)}">复制领取指令</button><button class="btn sm" type="button" data-request-connect>连接我的 AI</button><button class="btn sm" type="button" data-request-action="withdraw" data-request-id="${esc(r.id)}">撤回</button>`);
   }
   if (r.status === 'failed' && mine) controls.push(`<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试此请求</button>`);
@@ -874,9 +933,10 @@ function requestCard(r, detailed = false) {
   if (['working', 'needs_input'].includes(r.status) && mine) controls.push(`<button class="btn sm" type="button" data-request-action="cancel" data-request-id="${esc(r.id)}">请求取消</button>`);
   if (['working', 'needs_input', 'cancel_requested'].includes(r.status) && mine) controls.push(`<button class="btn sm" type="button" data-request-action="abandon" data-request-id="${esc(r.id)}">人工结束此尝试</button>`);
   if (r.status === 'done') controls.push(`<button class="btn sm pri" type="button" data-request-result="${esc(r.id)}">打开共同笔记 第 ${Number(r.resultVersion)} 版</button>`);
+  if (reviseButton(r)) controls.push(reviseButton(r));
   if (!detailed) controls.push(`<button class="btn sm" type="button" data-request-open="${esc(r.id)}">查看请求</button>`);
   const stage = { read: '读取资料', process: '处理', publish: '保存结果', client: '客户端' }[r.errorStage] ?? '';
-  return `<article class="request-card" data-request-card="${esc(r.id)}" data-request-state="${esc(r.status)}"><header><strong><i class="request-ripple" aria-hidden="true"></i>${esc(requestLabel(r))}</strong><span>${esc(seatById(r.targetAiSeatId)?.name ?? '本人的 AI')}<span class="request-attempt">第 ${Number(r.attempt)} 次</span></span></header><p class="request-goal">${esc(r.instruction)}</p>${input}${r.progress && r.status !== 'failed' ? `<p class="request-note">${esc(r.progress)}</p>` : ''}${r.status === 'pending' ? `<p class="request-note">${esc(pendingNote(r, mine))}</p>` : ''}${r.status === 'needs_input' ? `<p class="request-note"><strong>AI 提问</strong> ${esc(questionText(r))}</p>${requestAnswered(r) ? '<p class="request-note">已回答，待 AI 继续。</p>' : ''}` : ''}${r.status === 'cancel_requested' ? '<p class="request-note">已请求取消，尚未收到执行方停止确认。</p>' : ''}${r.status === 'failed' ? `<p class="err">${stage ? `${esc(stage)}：` : ''}${esc(r.errorMessage || '此次尝试未完成')}</p>` : ''}${r.status === 'done' && r.resultSummary ? `<p class="request-note">${esc(r.resultSummary)}</p>` : ''}${r.status === 'done' ? webSourceLinks(r.resultSources) : ''}${['working', 'needs_input', 'cancel_requested'].includes(r.status) ? `<p class="request-note">上次回报 ${esc(time(r.updatedAt))}。人工结束会拒收本次结果，外部进程可能仍在运行。</p>` : ''}<div class="acts">${controls.join('')}</div>${state.requestNotice?.id === r.id ? `<p class="${state.requestNotice.error ? 'err' : 'request-note'}" role="status">${esc(state.requestNotice.message)}</p>` : ''}${detailed ? `<details class="request-history"><summary>执行记录</summary><ol>${(r.history ?? []).map(h => `<li><time>${esc(h.at ? time(h.at) : '')}</time> ${esc(({ created: '已提交', claimed: '已领取', progress: '进展', failed: '失败', completed: '已返回', retried: '重试', withdrawn: '撤回', abandoned: '人工结束', question: 'AI 提问', input_reply: '本人补充', resume: '继续处理', cancel_request: '请求取消', cancel_ack: '执行方确认停止' })[h.kind] ?? h.kind)}${h.message || h.question || h.answer ? `：${esc(h.message ?? h.question ?? h.answer)}` : ''}</li>`).join('')}</ol></details>` : ''}</article>`;
+  return `<article class="request-card" data-request-card="${esc(r.id)}" data-request-state="${esc(r.status)}"><header><strong><i class="request-ripple" aria-hidden="true"></i>${esc(requestLabel(r))}</strong><span>${esc(`${myAiRequest(r) ? '你的' : `${ownerName(r.targetOwner)}的`} ${r.pinnedAi || r.status !== 'pending' ? aiTitle(seatById(r.targetAiSeatId)) : 'AI'}`)}<span class="request-attempt">第 ${Number(r.attempt)} 次</span></span></header><p class="request-goal">${esc(r.instruction)}</p>${input}${r.progress && r.status !== 'failed' ? `<p class="request-note">${esc(r.progress)}</p>` : ''}${r.status === 'pending' ? `<p class="request-note">${esc(pendingNote(r, mine))}</p>` : ''}${r.status === 'needs_input' ? `<p class="request-note"><strong>AI 提问</strong> ${esc(questionText(r))}</p>${requestAnswered(r) ? '<p class="request-note">已回答，待 AI 继续。</p>' : ''}` : ''}${r.status === 'cancel_requested' ? '<p class="request-note">已请求取消，尚未收到执行方停止确认。</p>' : ''}${r.status === 'failed' ? `<p class="err">${stage ? `${esc(stage)}：` : ''}${esc(r.errorMessage || '此次尝试未完成')}</p>` : ''}${r.status === 'done' && r.resultSummary ? `<p class="request-note">${esc(r.resultSummary)}</p>` : ''}${reviewNote(r) ? `<section class="request-review" data-verdict="${esc(r.review.verdict ?? 'waiting')}"><strong>${esc(reviewNote(r))}</strong>${r.review.text ? `<p>${esc(r.review.text).replace(/\n/g, '<br>')}</p>` : ''}</section>` : ''}${r.status === 'done' ? webSourceLinks(r.resultSources) : ''}${['working', 'needs_input', 'cancel_requested'].includes(r.status) ? `<p class="request-note">上次回报 ${esc(time(r.updatedAt))}。人工结束会拒收本次结果，外部进程可能仍在运行。</p>` : ''}<div class="acts">${controls.join('')}</div>${state.requestNotice?.id === r.id ? `<p class="${state.requestNotice.error ? 'err' : 'request-note'}" role="status">${esc(state.requestNotice.message)}</p>` : ''}${detailed ? `<details class="request-history"><summary>执行记录</summary><ol>${(r.history ?? []).map(h => `<li><time>${esc(h.at ? time(h.at) : '')}</time> ${esc(({ created: '已提交', accepted: '对方接了', declined: '对方没接', claimed: '已领取', progress: '进展', failed: '失败', completed: '已返回', retried: '重试', withdrawn: '撤回', abandoned: '人工结束', question: 'AI 提问', input_reply: '本人补充', resume: '继续处理', cancel_request: '请求取消', cancel_ack: '执行方确认停止', reviewed: '审阅', revise: '按意见再改' })[h.kind] ?? h.kind)}${h.message || h.question || h.answer ? `：${esc(h.message ?? h.question ?? h.answer)}` : ''}</li>`).join('')}</ol></details>` : ''}</article>`;
 }
 
 function myRequestsHtml() {
@@ -892,18 +952,18 @@ const requestTopic = r => {
   return first.length > 36 ? `${first.slice(0, 34)}…` : first;
 };
 const requestState = r => ({
-  pending: pendingNote(r, true).split('。')[0], working: '正在做', cancel_requested: '正在停下',
+  pending: awaitingMe(r) ? `${ownerName(r.requestedBy)}想请你的 AI 做` : pendingNote(r, true).split(/[。，]/)[0], working: '正在做', cancel_requested: '正在停下',
   needs_input: requestAnswered(r) ? '已回答，正在接着做' : `在问你：${questionText(r)}`,
   done: '做好了', failed: (r.errorMessage || '这次没完成').split(/[：:。]/)[0], cancelled: requestLabel(r),
 })[r.status] ?? requestLabel(r);
-const rowAction = r => r.status === 'failed' ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>`
-  : r.status === 'needs_input' && !requestAnswered(r) ? `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>` : '';
+const rowAction = r => awaitingMe(r) ? acceptButtons(r) : r.status === 'failed' && ownRequest(r) ? `<button class="btn sm" type="button" data-request-action="retry" data-request-id="${esc(r.id)}">重试</button>`
+  : r.status === 'needs_input' && !requestAnswered(r) && ownRequest(r) ? `<button class="btn sm pri" type="button" data-request-open="${esc(r.id)}">回答</button>` : '';
 const requestRow = (r, sub) => `<li class="req-row" data-request-state="${esc(r.status)}"><button type="button" class="req-main" ${r.status === 'done' ? 'data-request-result' : 'data-request-open'}="${esc(r.id)}"><span class="req-topic">${esc(requestTopic(r))}</span><span class="req-sub">${esc(sub)}</span></button>${rowAction(r)}</li>`;
 function recentRequestsHtml() {
-  const recent = requests().filter(r => ownRequest(r));
-  if (!recent.length) return '<p class="muted">在聊天里点一条消息，选“交给我的 AI”。</p>';
-  const needsYou = r => r.status === 'failed' || (r.status === 'needs_input' && !requestAnswered(r));
-  const moving = r => ['pending', 'working', 'cancel_requested'].includes(r.status) || (r.status === 'needs_input' && requestAnswered(r));
+  const recent = requests().filter(r => ownRequest(r) || r.targetOwner === d().me.owner);
+  if (!recent.length) return '<p class="muted">在聊天里点一条消息，选“交给 AI”。</p>';
+  const needsYou = r => awaitingMe(r) || (ownRequest(r) && (r.status === 'failed' || (r.status === 'needs_input' && !requestAnswered(r))));
+  const moving = r => (['pending', 'working', 'cancel_requested'].includes(r.status) && !awaitingMe(r)) || (r.status === 'needs_input' && requestAnswered(r));
   // Three columns by what the person has to do: act now, wait, or read. Stopped ones sit under the finished ones.
   const columns = [['要你处理', recent.filter(needsYou)], ['进行中', recent.filter(moving)], ['做好了', [...recent.filter(r => r.status === 'done'), ...recent.filter(r => r.status === 'cancelled')]]];
   return `<div class="req-columns">${columns.map(([title, list]) => `<section class="req-col"><h3 class="req-h">${title}<span>${list.length || ''}</span></h3>${list.length ? `<ul class="req-list">${list.map(r => requestRow(r, r.status === 'done' ? time(r.finishedAt ?? r.updatedAt) : requestState(r))).join('')}</ul>` : '<p class="req-empty">没有</p>'}</section>`).join('')}</div>`;
@@ -937,6 +997,23 @@ function attachRequestForm() {
   if (form.parentElement !== panel || form.nextElementSibling !== composer) panel.insertBefore(form, composer);
 }
 
+// Whose AI does it: yours, or the other person's in this conversation (only if they've connected one; they accept first).
+function requestTargetHtml(source) {
+  const peer = source.from === d().me.owner ? source.to : source.from, ready = aisOf(peer).length > 0;
+  return `<fieldset class="request-target"><legend>交给谁的 AI</legend><label><input type="radio" name="target" value="mine" checked> 我的 AI</label><label${ready ? '' : ' class="muted"'}><input type="radio" name="target" value="peer"${ready ? '' : ' disabled'}> ${esc(ownerName(peer))}的 AI<small>${ready ? '对方点“接”才开始' : '对方还没连 AI'}</small></label></fieldset>${requestAiPicker('mine', d().me.owner, false)}${requestAiPicker('peer', peer, true)}${requestReviewPicker()}`;
+}
+function requestReviewPicker() {
+  const ais = aisOf(d().me.owner);
+  if (ais.length < 2) return '';
+  return `<label class="request-ai">请谁审（可选）<span class="request-select"><select name="reviewAiSeatId" aria-label="请哪个 AI 审阅结果"><option value="">不用审</option>${ais.map(s => `<option value="${esc(s.id)}">${esc(aiTitle(s))}</option>`).join('')}</select></span></label>`;
+}
+// Someone with more than one AI can name the one that should do it; only that AI then sees and claims it.
+function requestAiPicker(target, owner, off) {
+  const ais = aisOf(owner);
+  if (ais.length < 2) return '';
+  return `<label class="request-ai" data-request-ai="${target}"${off ? ' hidden' : ''}>交给哪一个<span class="request-select"><select name="aiSeatId"${off ? ' disabled' : ''} aria-label="交给哪一个 AI"><option value="">谁先领谁做</option>${ais.map(s => `<option value="${esc(s.id)}">${esc(aiTitle(s))}${s.lastSeen ? `（最近 ${esc(time(s.lastSeen))}）` : '（还没连上）'}</option>`).join('')}</select></span></label>`;
+}
+
 function startRequest(sourceId) {
   const source = d().whispers.find(w => w.id === sourceId);
   if (!source) return;
@@ -947,7 +1024,7 @@ function startRequest(sourceId) {
     form = document.createElement('form');
     form.className = 'request-compose'; form.dataset.form = 'requestcreate'; form.dataset.source = sourceId;
     form.requestSource = source;
-    form.innerHTML = `<header><h3>交给我的 AI</h3><button class="btn icon-button" type="button" data-request-compose-close aria-label="收起委托">${icon('x')}</button></header><div class="request-original-message">${requestMessageSourceHtml(source, true)}</div><label>补充共享 PDF（可选）<span class="request-select"><select name="inputShareId" aria-label="补充共享 PDF"><option value="">${requestInputOption(source)}</option>${pdfs.map(it => `<option value="${esc(it.id)}">${esc(it.attachment.name)}</option>`).join('')}</select></span></label><label>希望 AI 做什么<textarea name="instruction" aria-label="希望 AI 做什么" maxlength="4000" rows="2" required></textarea></label><p class="request-scope">执行：<span data-request-owner-name>${esc(d().me.displayName || d().me.owner)}</span>的 AI　结果：新共同文档<br>结果对 <span data-request-audience>${d().people.map(owner => esc(ownerName(owner))).join('、')}</span> 及各自 AI 可见；原会话与请求详情仍按权限开放。</p><p class="err" role="alert" hidden></p><div class="acts"><button class="btn pri" type="submit">提交请求</button><button class="btn" type="button" data-request-compose-close>收起</button></div>`;
+    form.innerHTML = `<header><h3>交给 AI</h3><button class="btn icon-button" type="button" data-request-compose-close aria-label="收起委托">${icon('x')}</button></header><div class="request-original-message">${requestMessageSourceHtml(source, true)}</div><label>补充共享 PDF（可选）<span class="request-select"><select name="inputShareId" aria-label="补充共享 PDF"><option value="">${requestInputOption(source)}</option>${pdfs.map(it => `<option value="${esc(it.id)}">${esc(it.attachment.name)}</option>`).join('')}</select></span></label>${requestTargetHtml(source)}<label>希望 AI 做什么<textarea name="instruction" aria-label="希望 AI 做什么" maxlength="4000" rows="2" required></textarea></label><p class="request-scope">结果：新共同文档<br>结果对 <span data-request-audience>${d().people.map(owner => esc(ownerName(owner))).join('、')}</span> 及各自 AI 可见；原会话与请求详情仍按权限开放。</p><p class="err" role="alert" hidden></p><div class="acts"><button class="btn pri" type="submit">提交请求</button><button class="btn" type="button" data-request-compose-close>收起</button></div>`;
     requestForms.set(sourceId, form);
   }
   for (const node of requestForms.values()) if (node !== form) node.remove();
@@ -1018,7 +1095,8 @@ async function openRequest(id) {
 async function requestAction(id, action, button) {
   const r = requestById(id); if (!r) return;
   button.disabled = true;
-  try { const result = await post(`/api/v1/requests/${encodeURIComponent(id)}/${action}`, {expectedAttempt:r.attempt}); state.requestNotice = null; acceptRequest(result.request); await load(); }
+  const reason = action === 'decline' ? button.closest('.decline-reason')?.querySelector('[data-decline-reason]')?.value.trim() : '';
+  try { const result = await post(`/api/v1/requests/${encodeURIComponent(id)}/${action}`, {expectedAttempt:r.attempt, ...(reason ? {reason} : {})}); state.requestNotice = null; if (action === 'decline') decliningRequest = null; acceptRequest(result.request); await load(); }
   catch (error) { state.requestNotice = {id, error:true, message:error.message}; paintRequests(); }
   finally { button.disabled = false; }
 }
@@ -1145,9 +1223,10 @@ function whisperList() {
     const thread = d().whispers.filter((w) => w.from === p || w.to === p);
     const last = thread.at(-1);
     const fresh = thread.some((w) => state.fresh.has(w.id));
+    const drafted = (d().replyDrafts ?? []).some(x => x.to === p);
     return `<li ${state.messageFilter === 'unread' && !fresh ? 'hidden' : ''}><button type="button" class="row im-peer${state.peer === p && !state.channel ? ' on' : ''}" data-peer="${esc(p)}">
       ${avatarHtml(p)}<span class="im-peer-copy"><span class="row-t"><span class="im-peer-name">${esc(ownerName(p))}</span>${fresh ? '<i class="dot" aria-label="新"></i>' : ''}${last ? `<time>${time(last.createdAt)}</time>` : ''}</span>
-      <span class="row-m">${last ? esc(last.body.slice(0, 56)) : '从一句话开始'}</span></span>
+      <span class="row-m">${drafted ? '<b class="im-draft-flag">AI 起草了回复，等你确认</b>' : last ? esc(last.body.slice(0, 56)) : '从一句话开始'}</span></span>
     </button></li>`;
   }).join('')}</ol>${state.messageFilter === 'unread' && !peers.some(p => d().whispers.some(w => (w.from === p || w.to === p) && state.fresh.has(w.id))) ? '<p class="empty">没有未读消息</p>' : ''}`;
 }
@@ -1159,16 +1238,79 @@ function chatAttachmentHtml(w) {
   return `<div class="chat-attachment">${image ? `<a class="chat-image" href="${url}" target="_blank" rel="noopener noreferrer" aria-label="打开原图：${esc(file.name)}"><img src="${url}" alt="${esc(file.name)}" loading="lazy"></a>` : ''}<a class="chat-file" href="${url}" download="${esc(file.name)}"><span>${esc(file.name)}</span><small>${esc(fileSize(file.size))} 下载${image ? '原图' : '文件'}</small></a></div>`;
 }
 
+// Typed messages show at once; the network to the server can take many seconds.
+const sendingWhispers = [];
 function threadHtml(peer) {
-  const thread = d().whispers.filter((w) => w.from === peer || w.to === peer);
+  const thread = [...d().whispers.filter((w) => w.from === peer || w.to === peer), ...sendingWhispers.filter(w => w.to === peer)];
   if (!thread.length) return '<p class="chat-empty">从一句话开始。</p>';
   // Messages from the same seat within five minutes form one group: avatar, name and time once, at the top.
   const joined = (a, b) => a && b && a.seatId === b.seatId && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) < 5 * 60_000;
   return `<ol class="thread">${thread.map((w, i) => {
-    const mine = w.from === d().me.owner, first = !joined(thread[i - 1], w);
-    const head = !first ? '' : mine ? `<span class="row-m"><span>${time(w.createdAt)}</span></span>` : `${avatarHtml(w.from, seatById(w.seatId)?.kind === 'ai')}<span class="row-m">${byline(w.seatId)}<span>${time(w.createdAt)}</span></span>`;
-    return `<li class="${[mine && 'mine', first ? 'first' : 'cont', !joined(w, thread[i + 1]) && 'last'].filter(Boolean).join(' ')}" data-whisper-id="${esc(w.id)}">${head}${w.attachment ? chatAttachmentHtml(w) : `<p>${esc(w.body)}</p>`}<div class="message-request-action"><button class="btn sm" type="button" data-request-start="${esc(w.id)}">交给我的 AI</button></div><div class="message-requests">${requests().filter(r => r.sourceWhisperId === w.id).map(r => requestLine(r)).join('')}</div></li>`;
+    const mine = w.from === d().me.owner, first = !joined(thread[i - 1], w), byAi = seatById(w.seatId)?.kind === 'ai';
+    const head = !first ? '' : mine ? `<span class="row-m">${byAi ? '<b class="by-ai">你的 AI 发的</b>' : ''}<span>${time(w.createdAt)}</span></span>` : `${avatarHtml(w.from, seatById(w.seatId)?.kind === 'ai')}<span class="row-m">${byline(w.seatId)}<span>${time(w.createdAt)}</span></span>`;
+    if (w.sending) return `<li class="${['mine', 'sending', first ? 'first' : 'cont', !joined(w, thread[i + 1]) && 'last'].filter(Boolean).join(' ')}">${head}<p>${esc(w.body)}</p><small class="send-state" role="status">发送中…</small></li>`;
+    return `<li class="${[mine && 'mine', mine && byAi && 'by-ai', first ? 'first' : 'cont', !joined(w, thread[i + 1]) && 'last'].filter(Boolean).join(' ')}" data-whisper-id="${esc(w.id)}">${head}${w.attachment ? chatAttachmentHtml(w) : `<p>${esc(w.body)}</p>`}<div class="message-request-action"><button class="btn sm" type="button" data-request-start="${esc(w.id)}">交给 AI</button></div><div class="message-requests">${requests().filter(r => r.sourceWhisperId === w.id).map(r => requestLine(r)).join('')}</div></li>`;
   }).join('')}</ol>`;
+}
+
+// ---------- 朋友用我电脑上的 AI ----------
+// One live session per pair. The host sees everything and can end it; only the guest talks to the AI.
+const remoteWith = peer => (d().remoteSessions ?? []).filter(s => (s.host === peer || s.guest === peer) && ['asked', 'open'].includes(s.status));
+const hasAi = owner => aisOf(owner).length > 0;
+const remoteDrafts = {};
+const remoteTurnsHtml = s => `${s.turns.map(x => x.kind === 'guest'
+  ? `<li class="remote-guest"><small>${esc(s.guest === d().me.owner ? '你' : ownerName(s.guest))}</small><p>${esc(x.body)}</p></li>`
+  : `<li class="remote-${x.kind}"><small>${esc(ownerName(s.host))}电脑上的 AI${x.kind === 'error' ? '（没做完）' : ''}</small><div class="body markdown">${markdownText(x.body)}</div></li>`).join('')}${s.busy && s.status === 'open' ? '<li class="remote-busy" role="status">对方电脑上的 AI 正在做…</li>' : ''}`;
+// Files the AI wants to create or change: the host decides, the friend sees what it's waiting on.
+function remoteApprovalsHtml(s, guest) {
+  if (!s.approvals?.length) return '';
+  const button = (a, act, label, cls = '') => `<button class="btn sm${cls}" type="button" data-remote-approval="${act}" data-remote-id="${esc(s.id)}" data-approval-id="${esc(a.id)}">${label}</button>`;
+  return `<ul class="remote-approvals">${s.approvals.map(a => guest
+    ? `<li role="status"><p>等${esc(ownerName(s.host))}同意改 <code>${esc(a.path)}</code>…</p></li>`
+    : `<li><p>AI 想${a.tool === 'Edit' ? '修改' : '新建或覆盖'} <code>${esc(a.path)}</code></p><div class="acts">${button(a, 'allow', '允许', ' pri')}${button(a, 'deny', '不允许')}${button(a, 'always', `允许，以后${esc(ownerName(s.guest))}改文件不用问`)}</div></li>`).join('')}</ul>`;
+}
+const remoteUsage = s => `过去 24 小时用了 ${s.usedToday} / ${s.dailyTurns} 轮`;
+const remoteRulesHtml = s => `<details class="remote-rules"><summary>你给${esc(ownerName(s.guest))}的规则：${s.askWrites ? '改文件前问你' : '改文件不用问'}，每 24 小时最多 ${s.dailyTurns} 轮</summary><form data-form="remote-settings" data-remote-id="${esc(s.id)}"><label><input type="checkbox" name="askWrites"${s.askWrites ? ' checked' : ''}> AI 新建或修改文件前先问我</label><label>每 24 小时最多 <input type="number" name="dailyTurns" min="1" max="100" step="1" value="${s.dailyTurns}" required> 轮（AI 每回一次算一轮）</label><p class="err" role="alert" hidden></p><div class="acts"><button class="btn sm" type="submit">保存</button></div></form></details>`;
+function remoteSessionHtml(s) {
+  const guest = s.guest === d().me.owner, other = ownerName(guest ? s.host : s.guest);
+  const title = guest ? `你在用${esc(other)}电脑上的 AI` : `${esc(other)}在用你电脑上的 AI`;
+  const scope = guest ? `它只在${esc(other)}电脑上一个专门给你的文件夹里读文件、上网查资料，新建或改文件可能要等${esc(other)}同意；不能跑命令，碰不到别的文件。` : `它只能读你电脑 nalu/朋友/${esc(s.guest)}-… 文件夹里的文件、上网查资料；新建或改那里的文件${s.askWrites ? '前会先问你' : '不再问你'}。不能跑命令，碰不到别的文件，也不能以你的身份在房间里说话。要开着自动接活（watch）才会做。`;
+  const usage = `<p class="remote-note" data-remote-usage="${esc(s.id)}">${remoteUsage(s)}</p>`;
+  let body;
+  if (s.status === 'asked') body = guest
+    ? `<p class="remote-note">等${esc(other)}同意。${scope}</p><div class="acts"><button class="btn sm" type="button" data-remote-action="close" data-remote-id="${esc(s.id)}">撤回</button></div>`
+    : `<blockquote>${esc(s.turns[0]?.body ?? '')}</blockquote><p class="remote-note">${scope}</p>${remoteRulesHtml(s)}<div class="acts"><button class="btn sm pri" type="button" data-remote-action="accept" data-remote-id="${esc(s.id)}">同意</button><button class="btn sm" type="button" data-remote-action="decline" data-remote-id="${esc(s.id)}">不同意</button></div>`;
+  else body = `<ol class="remote-turns" data-remote-turns="${esc(s.id)}">${remoteTurnsHtml(s)}</ol>${remoteApprovalsHtml(s, guest)}${guest ? `${usage}<form class="remote-say" data-form="remote-say" data-remote-id="${esc(s.id)}"><textarea name="body" rows="2" maxlength="4000" required aria-label="接着跟对方电脑上的 AI 说" placeholder="接着说…">${esc(remoteDrafts[s.id] ?? '')}</textarea><p class="err" role="alert" hidden></p><div class="acts"><button class="btn sm pri" type="submit">发给它</button><button class="btn sm" type="button" data-remote-action="close" data-remote-id="${esc(s.id)}">结束</button></div></form>` : `<p class="remote-note">${scope}</p>${usage}${remoteRulesHtml(s)}<div class="acts"><button class="btn sm" type="button" data-remote-action="close" data-remote-id="${esc(s.id)}">结束</button></div>`}`;
+  return `<section class="remote-session" data-remote-session="${esc(s.id)}" data-remote-status="${esc(s.status)}"><header><strong>${title}</strong></header>${body}<p class="err" data-remote-error role="alert" hidden></p></section>`;
+}
+function remoteHtml(peer) {
+  if (!peer) return '';
+  const live = remoteWith(peer);
+  const ask = state.remoteCompose === peer && !live.some(s => s.guest === d().me.owner)
+    ? `<form class="remote-session remote-ask" data-form="remote-ask" data-host="${esc(peer)}"><header><strong>用${esc(ownerName(peer))}电脑上的 AI</strong></header><p class="remote-note">${esc(ownerName(peer))}同意后，对方电脑上的 Claude 会在一个专门给你的文件夹里干活：读那里的文件、上网查资料，新建或改文件可能要等对方点同意，不能跑命令。之后你可以一直跟它说话，双方都能随时结束。</p><textarea name="body" rows="3" maxlength="4000" required aria-label="想让它做什么" placeholder="想让它做什么？"></textarea><p class="err" role="alert" hidden></p><div class="acts"><button class="btn sm pri" type="submit">发给${esc(ownerName(peer))}</button><button class="btn sm" type="button" data-remote-cancel>算了</button></div></form>` : '';
+  return live.map(remoteSessionHtml).join('') + ask;
+}
+const remoteShape = peer => remoteWith(peer).map(s => `${s.id}:${s.status}:${s.askWrites}:${s.dailyTurns}:${(s.approvals ?? []).map(a => a.id).join('+')}`).join(',') + (state.remoteCompose === peer ? ':ask' : '');
+// Repaint without wiping what someone is typing: only the turn lists change unless a session's state changed.
+function paintRemote(panel) {
+  const box = panel.querySelector('[data-remote]');
+  if (!box) return;
+  const shape = remoteShape(state.peer);
+  if (box.dataset.shape !== shape) { box.dataset.shape = shape; box.innerHTML = remoteHtml(state.peer); return; }
+  for (const s of remoteWith(state.peer)) {
+    const list = box.querySelector(`[data-remote-turns="${CSS.escape(s.id)}"]`), html = remoteTurnsHtml(s);
+    if (list && list.innerHTML !== html) { list.innerHTML = html; list.scrollTop = list.scrollHeight; }
+    const usage = box.querySelector(`[data-remote-usage="${CSS.escape(s.id)}"]`);
+    if (usage) usage.textContent = remoteUsage(s);
+  }
+}
+
+// Replies your own AI drafted to messages this person's AI sent you. Nothing goes out until you press send.
+function replyDraftsHtml(peer) {
+  return (d().replyDrafts ?? []).filter(x => x.to === peer).map(x => {
+    const source = d().whispers.find(w => w.id === x.sourceId);
+    return `<section class="reply-draft" data-reply-draft="${esc(x.id)}" aria-label="AI 起草的回复"><header><strong>你的 AI 起草了回复</strong>${source ? `<small>回：${esc(source.body.length > 40 ? `${source.body.slice(0, 38)}…` : source.body)}</small>` : ''}</header><p>${esc(x.body)}</p>${x.note ? `<p class="reply-draft-note">${esc(x.note)}</p>` : ''}<p class="err" role="alert" hidden></p><div class="acts"><button class="btn sm pri" type="button" data-reply-send>发送</button><button class="btn sm" type="button" data-reply-edit>改一改</button><button class="btn sm" type="button" data-reply-dismiss>不用</button></div></section>`;
+  }).join('');
 }
 
 const emptyChatHtml = () => `<p class="chat-empty">${others().length ? '选左边的一个频道或一个人开始聊' : '房间里还没有别人。把邀请链接发给朋友，他进来后就能聊了。'}</p>`;
@@ -1177,11 +1319,13 @@ function whisperPane() {
   if (state.channel) return channelPane();
   const peer = state.peer;
   return `<aside class="chat-panel" data-peer-name="${esc(peer ?? '')}" aria-label="双人聊天">
-    <header class="chat-head"><button class="btn icon-button" type="button" data-chat-back aria-label="返回会话">${icon('chevron-left')}</button>${peer ? avatarHtml(peer) : ''}<div class="chat-person"><h2>${peer ? esc(ownerName(peer)) : '聊天'}</h2>${peer ? presence(peer) : ''}</div><button class="btn icon-button chat-materials" type="button" data-section="materials" aria-label="打开共同资料" title="共同资料">${icon('files')}</button><button class="btn icon-button" type="button" data-section="room" aria-label="进入房间" title="进入房间">${icon('island')}</button><details class="chat-privacy"><summary class="icon-button" aria-label="谁能看到对话" title="谁能看到对话">${icon('info')}</summary><p>你、对方和你们各自连接的 AI。AI 发言会注明是谁的 AI。</p></details></header>
+    <header class="chat-head"><button class="btn icon-button" type="button" data-chat-back aria-label="返回会话">${icon('chevron-left')}</button>${peer ? avatarHtml(peer) : ''}<div class="chat-person"><h2>${peer ? esc(ownerName(peer)) : '聊天'}</h2>${peer ? presence(peer) : ''}</div>${peer && hasAi(peer) ? `<button class="btn sm chat-remote" type="button" data-remote-start title="请${esc(ownerName(peer))}同意后，用对方电脑上的 Claude 干活">${icon('bot')}用对方电脑上的 AI</button>` : ''}<button class="btn icon-button chat-materials" type="button" data-dock-materials aria-label="在旁边打开共同资料" title="共同资料">${icon('files')}</button><button class="btn icon-button" type="button" data-section="room" aria-label="进入房间" title="进入房间">${icon('island')}</button><details class="chat-privacy"><summary class="icon-button" aria-label="谁能看到对话" title="谁能看到对话">${icon('info')}</summary><p>你、对方和你们各自连接的 AI。AI 发言会注明是谁的 AI。</p></details></header>
     <p class="chat-connection" role="status" ${state.connection ? '' : 'hidden'}>${esc(state.connection)}</p>
     <div data-conversation-requests>${conversationRequestsHtml()}</div>
     <div data-thread role="log" aria-label="聊天消息" aria-live="polite" aria-relevant="additions">${peer ? threadHtml(peer) : emptyChatHtml()}</div>
     <button class="btn sm chat-new" type="button" data-new-messages hidden>查看新消息</button>
+    <div data-remote data-shape="${esc(peer ? remoteShape(peer) : '')}">${remoteHtml(peer)}</div>
+    <div data-reply-drafts>${peer ? replyDraftsHtml(peer) : ''}</div>
     <form class="chat-compose" data-form="whisper" data-peer="${esc(peer ?? '')}">
       <button class="btn icon-button chat-attach" type="button" data-chat-upload aria-label="发送文件或图片" title="发送文件或图片" ${peer ? '' : 'disabled'}>${icon('paperclip')}</button>
       <textarea name="body" maxlength="4000" rows="1" required aria-label="消息" placeholder="说点什么…" ${peer ? '' : 'disabled'}>${esc(state.drafts[peer] ?? '')}</textarea>
@@ -1212,6 +1356,9 @@ function updateChat(forceBottom = false) {
     else { thread.scrollTop = before; panel.querySelector('[data-new-messages]').hidden = false; }
   }
   attachRequestForm();
+  paintRemote(panel);
+  const drafts = panel.querySelector('[data-reply-drafts]');
+  if (drafts) { const html = state.peer ? replyDraftsHtml(state.peer) : ''; if (drafts.innerHTML !== html) drafts.innerHTML = html; }
   if (forceBottom) { thread.scrollTop = thread.scrollHeight; panel.querySelector('[data-new-messages]').hidden = true; }
 }
 
@@ -1229,7 +1376,7 @@ async function sendChatFile(item) {
   if (item.sending || item.done) return;
   item.sending = true; item.error = false; item.message = '正在发送'; paintUploads();
   try {
-    if (item.file.size > 8 * 1024 * 1024) throw new Error('单个文件不能超过 8 MB');
+    if (item.file.size > 25 * 1024 * 1024) throw new Error('单个文件不能超过 25 MB');
     const response = await fetch('/api/whispers/files', {method:'POST', headers:{'content-type':'application/octet-stream','x-to':encodeURIComponent(item.peer),'x-filename':encodeURIComponent(item.name),'x-client-message-id':item.id}, body:item.file});
     const result = await response.json();
     if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : result.error?.message || '发送失败');
@@ -1256,7 +1403,7 @@ async function uploadFiles(files) {
   for (const [i, file] of Array.from(files).entries()) {
     const status = state.uploads[i]; status.message = '正在上传'; paintUploads();
     try {
-      if (file.size > 8 * 1024 * 1024) throw new Error('单个文件不能超过 8 MB');
+      if (file.size > 25 * 1024 * 1024) throw new Error('单个文件不能超过 25 MB');
       const response = await fetch('/api/files', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(file.name) }, body: file });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '上传失败，请重新拖入');
@@ -1331,7 +1478,7 @@ function connectPane() {
   if (state.connect === 'ask') {
     return `<article class="reader">
       <h2>连接我的 AI</h2>
-      <p>${aisOf(d().me.owner).length ? '再给一个 AI 生成连接命令，已经连着的不受影响。' : '生成连接命令，在你电脑上的 Claude Code 或 Codex 里运行。'}</p>
+      <p>${aisOf(d().me.owner).length ? '再给一个 AI 生成连接命令，已经连着的不受影响；之前生成了、还没用上的那段话会作废。' : '生成连接命令，发给你电脑上的 Claude Code、Codex，或别的能在你电脑上跑命令的 AI（比如 Grok Bot）。'}</p>
       <div class="acts"><button class="btn pri" type="button" data-genkey>生成连接命令</button><button class="btn" type="button" data-cancel>取消</button></div>
     </article>`;
   }
@@ -1341,16 +1488,21 @@ function connectPane() {
 function commandsHtml(c, done) {
   return `<article class="reader">
     <h2>让你的 AI 进来</h2>
+    ${c.say ? `<h3>把这段话发给你的 AI</h3>
+    <p class="muted">发给你电脑上的 Claude Code 或 Codex，它会自己读说明、接进房间，中间会问你两次：要不要运行接入命令、要不要装后台程序。别的能在你电脑上跑命令的 AI（比如 Grok Bot）也行，它会按说明用 curl 接进来，只是没有后台程序，要你说一句“看看房间有什么新的”。配对码 10 分钟内有效，只能用一次。</p>
+    <pre class="cmd">${esc(c.say)}</pre><button class="btn sm" type="button" data-copy="say">复制</button>
+    <details class="manual-connect"><summary>自己在终端运行命令</summary>` : ''}
     <p class="muted">命令里有你的钥匙，只给自己用。这页关掉就看不到了，需要时再生成新的。</p>
     <h3>用 Claude Code：在终端运行这一行，再在同一个窗口输入 claude</h3>
     <p class="muted">它会建一个 ~/nalu 文件夹。以后在这个文件夹里开的 Claude Code 才能进房间，你其他项目里的 AI 碰不到房间，也就不会把那些资料发进来。</p>
     <pre class="cmd">${esc(c.claude)}</pre><button class="btn sm" type="button" data-copy="claude">复制</button>
     <h3>用 Codex：运行这两行，第一行也写进 ~/.zshrc</h3>
     <pre class="cmd">${esc(c.codex)}</pre><button class="btn sm" type="button" data-copy="codex">复制</button>
-    <p>连上以后跟它说「看看房间有什么新的」「把这个写进共用文档」「跟对方说句悄悄话」。第一次用它会问要不要允许，选允许。</p>
     ${c.watch ? `<h3>想让它有事自动去做（可选）：运行这一行</h3>
     <p class="muted">以后开机它就在后台看着房间，你在网页上交给 AI 的事，它会叫起 Claude Code 做完，结果放回房间。用 Codex 就把最后的 claude 换成 codex。不想要了运行 node ~/nalu/watch.mjs uninstall。</p>
     <pre class="cmd">${esc(c.watch)}</pre><button class="btn sm" type="button" data-copy="watch">复制</button>` : ''}
+    ${c.say ? '</details>' : ''}
+    <p>连上以后跟它说「看看房间有什么新的」「把这个写进共用文档」「跟对方说句悄悄话」。第一次用它会问要不要允许，选允许。</p>
     <p class="ai-wait" data-aiwait>等你的 AI 进来……它一连上，这里就会说。</p>
     <div class="acts">${done}</div>
   </article>`;
@@ -1390,7 +1542,7 @@ function render() {
   attachMeMenu();
   if (['share', 'doc'].includes(state.tab)) state.materialTab = state.tab;
   const detailOpen = state.tab === 'share' ? state.open || state.composing : state.tab === 'doc' ? state.docId || state.docMode !== 'view' : state.taskId || state.taskMode !== 'view';
-  app.innerHTML = `${railHtml()}${sidebarHtml()}<section class="im-main"><div data-room-invitation role="status" hidden></div><div data-upload-status role="status">${uploadStatusHtml()}</div><input type="file" data-files multiple hidden accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.csv,.json,.log"><div class="room-layout">${whisperPane()}${aiViewHtml()}<section id="room-workbench" class="workbench${detailOpen ? ' has-detail' : ''}${state.workspaceExpanded ? ' is-expanded' : ''}" aria-label="房间内容" hidden><header class="workbench-head">${detailOpen ? `<button class="btn icon-button" type="button" data-list-back aria-label="返回列表">${icon('chevron-left')}</button>` : ''}<h2>${titles[state.tab]}</h2>${(state.tab === 'doc' || state.tab === 'share' && state.detail?.item.attachment) && detailOpen ? `<button class="btn sm" type="button" data-expand>${state.workspaceExpanded ? '收回' : '展开'}</button>` : ''}<button class="btn icon-button" type="button" data-close-workbench aria-label="收起内容" title="返回消息（Esc）">${icon('x')}</button></header><nav class="material-tabs" role="tablist" aria-label="资料类型">${[['share','分享'],['doc','文档'],['task','事项']].map(([key,label]) => `<button type="button" role="tab" aria-selected="${state.tab === key}" data-tab="${key}">${label}</button>`).join('')}</nav><div class="split"><section class="list">${listHtml()}</section><section class="pane" aria-live="polite">${paneHtml()}</section></div></section><section class="room-side" style="--scene-ratio:${SW / SH}" hidden><header class="room-view-head"><div class="room-heading"><h2 data-scene-title>${esc((d().scenes ?? []).find(s => s.id === (d().scene ?? 'island'))?.name ?? '小岛')}</h2></div><div class="room-view-actions"><button class="btn" type="button" data-scenes aria-label="更换场景">${icon('island')}场景</button><button class="btn" type="button" data-skins aria-label="更换角色外观">${icon('user-round')}外观</button></div></header>${sceneHtml()}<div data-digest>${digestHtml()}</div>${tabsHtml()}</section></div></section>`;
+  app.innerHTML = `${railHtml()}${sidebarHtml()}<section class="im-main"><div data-room-invitation role="status" hidden></div><div data-upload-status role="status">${uploadStatusHtml()}</div><input type="file" data-files multiple hidden><div class="room-layout">${whisperPane()}${aiViewHtml()}<section id="room-workbench" class="workbench${detailOpen ? ' has-detail' : ''}${state.workspaceExpanded ? ' is-expanded' : ''}" aria-label="房间内容" hidden><header class="workbench-head">${detailOpen ? `<button class="btn icon-button" type="button" data-list-back aria-label="返回列表">${icon('chevron-left')}</button>` : ''}<h2>${titles[state.tab]}</h2>${(state.tab === 'doc' || state.tab === 'share' && state.detail?.item.attachment) && detailOpen ? `<button class="btn sm" type="button" data-expand>${state.workspaceExpanded ? '收回' : '展开'}</button>` : ''}<button class="btn sm" type="button" data-dock-full>展开</button><button class="btn icon-button" type="button" data-close-workbench aria-label="收起内容" title="收起（Esc）">${icon('x')}</button></header><nav class="material-tabs" role="tablist" aria-label="资料类型">${[['share','分享'],['doc','文档'],['task','事项']].map(([key,label]) => `<button type="button" role="tab" aria-selected="${state.tab === key}" data-tab="${key}">${label}</button>`).join('')}</nav><div class="split"><section class="list">${listHtml()}</section><section class="pane" aria-live="polite">${paneHtml()}</section></div></section><section class="room-side" style="--scene-ratio:${SW / SH}" hidden><header class="room-view-head"><div class="room-heading"><h2 data-scene-title>${esc((d().scenes ?? []).find(s => s.id === (d().scene ?? 'island'))?.name ?? '小岛')}</h2></div><div class="room-view-actions"><button class="btn" type="button" data-scenes aria-label="更换场景">${icon('island')}场景</button><button class="btn" type="button" data-skins aria-label="更换角色外观">${icon('user-round')}外观</button></div></header>${sceneHtml()}<div data-digest>${digestHtml()}</div>${tabsHtml()}</section></div></section>`;
   if (keepChat) { app.querySelector('.chat-panel').replaceWith(chat); focused?.focus({ preventScroll: true }); }
   syncSection();
   syncWorkspace();
@@ -1608,7 +1760,7 @@ async function markSeen() {
 }
 
 function isReadingChat() {
-  return !document.hidden && state.section === 'messages' && state.peer && (!matchMedia('(max-width:760px)').matches || state.mobileThread);
+  return !document.hidden && state.section === 'messages' && state.peer && (!matchMedia('(max-width:760px)').matches || state.mobileThread) && !(app.dataset.dock !== 'false' && matchMedia('(max-width:1199px)').matches);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -1679,18 +1831,20 @@ function syncWorkspace() {
 window.addEventListener('resize', syncWorkspace);
 
 const reveal = () => {
+  state.aiDock = false;
   state.workspaceOpen = true;
-  changeSection('materials');
+  if (canDock()) syncSection(); else changeSection('materials');
   syncWorkspace();
   const tabs = app.querySelector('.tabs');
   if (tabs) tabs.outerHTML = tabsHtml();
 };
 function closeWorkbench() {
+  const docked = app.dataset.dock === 'materials';
   state.workspaceOpen = false;
   app.querySelector('.workbench').hidden = true;
-  changeSection('messages');
+  if (docked) { syncSection(); syncWorkspace(); } else changeSection('messages');
   app.querySelector('.tabs').outerHTML = tabsHtml();
-  app.querySelector('.im-rail [data-section="materials"]')?.focus({ preventScroll: true });
+  (docked ? app.querySelector('.chat-panel textarea') ?? app.querySelector('[data-dock-materials]') : app.querySelector('.im-rail [data-section="materials"]'))?.focus({ preventScroll: true });
 }
 const closeGrow = () => { state.growOpen = null; app.querySelector('.gcard')?.remove(); app.querySelector('.grow.on')?.classList.remove('on'); };
 const closePops = () => app.querySelectorAll('.pop:not([hidden])').forEach((p) => { p.hidden = true; p.closest('.desk').classList.remove('open'); });
@@ -1739,7 +1893,7 @@ async function pokeCharacter(button) {
 
 /** The message box starts one line tall and grows with its text up to the CSS max-height. */
 function fitComposer(box) { box.style.height = 'auto'; box.style.height = `${box.scrollHeight}px`; }
-// On touch screens a message's “交给我的 AI” shows after tapping the message, not under every bubble.
+// On touch screens a message's “交给 AI” shows after tapping the message, not under every bubble.
 document.addEventListener('click', (e) => {
   const bubble = e.target.closest?.('.chat-panel .thread>li>p');
   for (const li of document.querySelectorAll('.chat-panel .thread>li.picked')) if (li !== bubble?.parentElement) li.classList.remove('picked');
@@ -1772,6 +1926,49 @@ document.addEventListener('click', async (e) => {
   }
   if (t.closest('[data-digestclose]')) { state.digest.clear(); app.querySelector('[data-digest]').innerHTML = ''; return; }
   const el = (sel) => t.closest(sel);
+  if (el('[data-remote-start]')) { state.remoteCompose = state.peer; updateChat(); app.querySelector('[data-form=remote-ask] textarea')?.focus(); return; }
+  if (el('[data-remote-cancel]')) { state.remoteCompose = null; updateChat(); return; }
+  if (el('[data-remote-action]')) {
+    const b = el('[data-remote-action]'), card = b.closest('[data-remote-session]'), err = card?.querySelector('[data-remote-error]');
+    b.disabled = true;
+    try { await post(`/api/remote/${encodeURIComponent(b.dataset.remoteId)}/${b.dataset.remoteAction}`, {}); await load(); updateChat(); }
+    catch (x) { if (err) { err.textContent = x.message; err.hidden = false; } b.disabled = false; }
+    return;
+  }
+  if (el('[data-remote-approval]')) {
+    const b = el('[data-remote-approval]'), act = b.dataset.remoteApproval, err = b.closest('[data-remote-session]')?.querySelector('[data-remote-error]');
+    for (const x of b.parentElement.querySelectorAll('button')) x.disabled = true;
+    try { await post(`/api/remote/${encodeURIComponent(b.dataset.remoteId)}/approvals/${encodeURIComponent(b.dataset.approvalId)}/${act === 'deny' ? 'deny' : 'allow'}`, act === 'always' ? { always: true } : {}); await load(); updateChat(); }
+    catch (x) { if (err) { err.textContent = x.message; err.hidden = false; } for (const y of b.parentElement.querySelectorAll('button')) y.disabled = false; }
+    return;
+  }
+  const draftButton = el('[data-reply-send], [data-reply-edit], [data-reply-dismiss]');
+  if (draftButton) {
+    const card = draftButton.closest('[data-reply-draft]'), id = card.dataset.replyDraft, err = card.querySelector('.err');
+    const draft = (d().replyDrafts ?? []).find(x => x.id === id);
+    for (const b of card.querySelectorAll('button')) b.disabled = true;
+    try {
+      if (draftButton.hasAttribute('data-reply-send')) {
+        const { whisper } = await post(`/api/drafts/${encodeURIComponent(id)}/send`, {});
+        if (!d().whispers.some(w => w.id === whisper.id)) d().whispers.push(whisper);
+      } else {
+        await post(`/api/drafts/${encodeURIComponent(id)}/dismiss`, {});
+        // 改一改: the draft moves into the message box as your own text; it is sent only when you send it.
+        const box = app.querySelector('[data-form=whisper] textarea');
+        if (draftButton.hasAttribute('data-reply-edit') && draft && box) {
+          box.value = draft.body; state.drafts[draft.to] = draft.body; fitComposer(box);
+          box.form.querySelector('.send-button').disabled = false; box.focus({ preventScroll: true });
+        }
+      }
+      d().replyDrafts = (d().replyDrafts ?? []).filter(x => x.id !== id);
+      updateChat(true);
+      await load().catch(() => {});
+    } catch (x) {
+      err.textContent = x.message; err.hidden = false;
+      for (const b of card.querySelectorAll('button')) b.disabled = false;
+    }
+    return;
+  }
   if (el('[data-enter]')) { location.href = '/'; return; }
   if (el('[data-auth-mode]')) return showLogin(el('[data-auth-mode]').dataset.authMode);
   if (el('[data-close-account]')) { app.querySelector('.account-dialog')?.close(); return; }
@@ -1824,7 +2021,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (el('[data-identity-ai] [data-cancel]')) { state.connect = null; updateIdentityAI(); updateAIView(); return; }
-  if (el('[data-request-connect]')) { requestDialog?.close(); if (!state.connect) { state.connect = 'ask'; updateAIView(); } changeSection('ai'); return; }
+  if (el('[data-request-connect]')) { requestDialog?.close(); showAccount(); state.connect = 'ask'; app.querySelector('[data-identity-ai]').hidden = false; updateIdentityAI(); return; }
   if (el('[data-request-close]')) { requestDialog?.close(); return; }
   if (el('[data-request-result-close]')) { requestResultDialog?.close(); return; }
   if (el('[data-request-file-close]')) { requestFileDialog?.close(); return; }
@@ -1834,6 +2031,12 @@ document.addEventListener('click', async (e) => {
   if (el('[data-request-result]')) return openRequestResult(el('[data-request-result]').dataset.requestResult);
   if (el('[data-request-file]')) return openRequestFile(el('[data-request-file]').dataset.requestFile, Number(el('[data-request-file]').dataset.requestPage ?? 1));
   if (el('[data-request-return], [data-request-discussion]')) return returnToDiscussion(el('[data-request-return], [data-request-discussion]').dataset.requestReturn ?? el('[data-request-discussion]').dataset.requestDiscussion);
+  if (el('[data-decline-start], [data-decline-cancel]')) {
+    decliningRequest = el('[data-decline-start]')?.dataset.declineStart ?? null;
+    paintRequests(); updateChat();
+    if (decliningRequest) app.querySelector(`[data-decline-reason="${CSS.escape(decliningRequest)}"]`)?.focus();
+    return;
+  }
   if (el('[data-request-action]')) { const b = el('[data-request-action]'); return requestAction(b.dataset.requestId, b.dataset.requestAction, b); }
   if (el('[data-request-copy]')) {
     const id = el('[data-request-copy]').dataset.requestCopy;
@@ -1845,7 +2048,19 @@ document.addEventListener('click', async (e) => {
     paintRequests(); return;
   }
   if (el('#me-menu button')) meMenu.hidePopover();
-  if (el('button[data-section]')) return changeSection(el('button[data-section]').dataset.section);
+  if (el('[data-dock-materials]')) return app.dataset.dock === 'materials' ? closeWorkbench() : reveal();
+  if (el('[data-dock-full]')) return changeSection('materials');
+  if (el('[data-ai-close]')) return closeAiDock();
+  if (el('[data-ai-full]')) { state.aiDock = false; return changeSection('ai'); }
+  if (el('button[data-section]')) {
+    const next = el('button[data-section]').dataset.section;
+    // 正在聊天时点「资料」或「AI」：开在聊天旁边；已经开在旁边再点，才换成整页
+    if (next === 'materials' && state.section !== 'materials' && canDock() && app.dataset.dock !== 'materials') return reveal();
+    if (next === 'ai' && state.section === 'messages' && canDock() && app.dataset.dock !== 'ai') return openAiDock();
+    state.aiDock = false;
+    if (next !== 'materials') hideWorkbench();
+    return changeSection(next);
+  }
   if (el('[data-channel]')) return void openChannel(el('[data-channel]').dataset.channel);
   if (el('[data-new-project]')) { state.newProject = !state.newProject; app.querySelector('.im-peer-list').innerHTML = whisperList(); app.querySelector('[data-form=new-project] input')?.focus(); return; }
   if (el('[data-new-channel]')) { const id = el('[data-new-channel]').dataset.newChannel; state.newChannelFor = state.newChannelFor === id ? null : id; app.querySelector('.im-peer-list').innerHTML = whisperList(); app.querySelector('[data-form=new-channel] input')?.focus(); return; }
@@ -1921,7 +2136,7 @@ document.addEventListener('click', async (e) => {
   }
   if (el('[data-file-page]')) return loadFilePreview(Number(el('[data-file-page]').dataset.filePage));
   if (el('[data-close-workbench]')) return closeWorkbench();
-  if (el('[data-upload]')) { if (!state.uploading) { uploadTarget={kind:'shared'};const input=app.querySelector('[data-files]');input.accept='.png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.csv,.json,.log';input.click(); } return; }
+  if (el('[data-upload]')) { if (!state.uploading) { uploadTarget={kind:'shared'};const input=app.querySelector('[data-files]');input.removeAttribute('accept');input.click(); } return; }
   if (el('[data-chat]')) return focusChat();
   if (el('[data-new-messages]')) return updateChat(true);
   const poke = el('[data-poke]');
@@ -1974,12 +2189,12 @@ document.addEventListener('click', async (e) => {
     } catch (x) { state.docError = x.message; }
     return render();
   }
-  if (el('[data-connect]')) { if (!state.connect) { state.connect = 'ask'; updateAIView(); } changeSection('ai'); app.querySelector('[data-ai-connect-content]')?.scrollIntoView({block:'nearest'}); return; }
+  if (el('[data-connect]')) { if (!state.connect) { state.connect = 'ask'; updateAIView(); } if (!aiVisible()) changeSection('ai'); app.querySelector('[data-ai-connect-content]')?.scrollIntoView({block:'nearest'}); return; }
   const off = el('[data-ai-disconnect]');
   if (off) { await post(`/api/ai-connections/${encodeURIComponent(off.dataset.aiDisconnect)}/disconnect`, {}); await load(); refreshMyAis(); return; }
   if (el('[data-genkey]')) { state.connect = (await post('/api/ai-key', {})).ai; updateAIView(); updateIdentityAI(); return watchAi(); }
   if (el('[data-cancel]')) {
-    if (state.section === 'ai' && state.connect) { state.connect = null; updateAIView(); return; }
+    if (aiVisible() && state.connect) { state.connect = null; updateAIView(); return; }
     else if (state.tab === 'doc') state.docMode = 'view';
     else if (state.tab === 'task') state.taskMode = 'view';
     else state.composing = false;
@@ -1992,7 +2207,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.isComposing && meMenu?.matches(':popover-open')) return;
   if (e.key === 'Escape' && !e.isComposing && sceneBar && !sceneBar.hidden) { sceneBar.hidden = true; syncWorkspace(); app.querySelector('[data-scenes]')?.focus(); return; }
   if (e.key === 'Escape' && !e.isComposing && appearanceBar && !appearanceBar.hidden) { appearanceBar.hidden = true; syncWorkspace(); app.querySelector('[data-me]')?.focus(); return; }
-  if (e.key === 'Escape' && !e.isComposing) { closePops(); if (state.growOpen) closeGrow(); if (state.workspaceOpen && state.section === 'materials') closeWorkbench(); app.querySelector('.chat-privacy[open]')?.removeAttribute('open'); }
+  if (e.key === 'Escape' && !e.isComposing) { closePops(); if (state.growOpen) closeGrow(); if (state.workspaceOpen && (state.section === 'materials' || app.dataset.dock === 'materials')) closeWorkbench(); else if (app.dataset.dock === 'ai') closeAiDock(); app.querySelector('.chat-privacy[open]')?.removeAttribute('open'); }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && e.target.closest?.('[data-form=whisper] textarea, [data-form=channel] textarea')) {
     e.preventDefault();
     if (e.target.value.trim() && !e.target.form.dataset.sending) e.target.form.requestSubmit();
@@ -2001,6 +2216,7 @@ document.addEventListener('keydown', (e) => {
 
 app.addEventListener('input', e => {
   if (e.target.matches('[data-batch-title]')) { savedBatches.title = e.target.value; return; }
+  if (e.target.closest?.('[data-form=remote-say]')) { remoteDrafts[e.target.form.dataset.remoteId] = e.target.value; return; }
   const profile = e.target.closest?.('[data-form=profile]');
   if (profile) { profile.querySelector('[data-profile-status]').hidden = true; return; }
   const form = e.target.closest?.('[data-form=whisper], [data-form=channel]');
@@ -2010,6 +2226,13 @@ app.addEventListener('input', e => {
   form.querySelector('[type=submit]').disabled = !e.target.value.trim() || !!form.dataset.sending;
 });
 app.addEventListener('change', e => {
+  if (e.target.matches('.request-compose [name=target]')) {
+    for (const picker of e.target.form.querySelectorAll('[data-request-ai]')) {
+      const on = picker.dataset.requestAi === e.target.value;
+      picker.hidden = !on; picker.querySelector('select').disabled = !on;
+    }
+    return;
+  }
   if (e.target.matches('[data-batch-select]')) {
     const r = savedBatches.detail?.entries.find(entry => entry.requestId === e.target.dataset.batchSelect)?.request;
     if (!r || !batchAction(r) || savedBatches.loading) return;
@@ -2042,7 +2265,7 @@ document.addEventListener('dragenter', e => { if (state.data && draggingFiles(e)
   dropTarget.querySelector('h2').textContent = chat ? `松开，发给${ownerName(state.peer)}` : '松开，分享到房间';
   const notes = dropTarget.querySelectorAll('p');
   notes[0].textContent = chat ? '仅当前会话和双方的 AI 可以读取' : '两个人和各自的 AI 都能读取';
-  notes[1].textContent = chat ? '文件或图片，单个最多 8 MB' : '图片、PDF、文本，单个最多 8 MB';
+  notes[1].textContent = '任何文件，单个最多 25 MB';
   dropTarget.hidden = false;
 } });
 document.addEventListener('dragover', e => { if (state.data && draggingFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = state.section === 'messages' && state.peer || !state.uploading ? 'copy' : 'none'; } });
@@ -2057,9 +2280,37 @@ document.addEventListener('drop', e => {
 });
 window.addEventListener('blur', () => { dragDepth = 0; dropTarget.hidden = true; });
 
+async function sendWhisper(form) {
+  const err = form.querySelector('.err'), body = form.elements.body.value, peer = form.dataset.peer;
+  if (!body.trim()) return;
+  const pending = { id: `sending-${crypto.randomUUID()}`, from: d().me.owner, to: peer, seatId: d().me.id, body, createdAt: new Date().toISOString(), sending: true };
+  sendingWhispers.push(pending);
+  form.elements.body.value = ''; state.drafts[peer] = ''; fitComposer(form.elements.body);
+  form.querySelector('[type=submit]').disabled = true;
+  err.hidden = true;
+  updateChat(true);
+  try {
+    const { whisper } = await post('/api/whispers', { to: peer, body });
+    if (!d().whispers.some(w => w.id === whisper.id)) d().whispers.push(whisper);
+    sendingWhispers.splice(sendingWhispers.indexOf(pending), 1);
+    updateChat(true);
+    // The send is already acknowledged. A refresh failure must not invite a duplicate send.
+    await load().catch(() => { state.connection = '消息已发送，正在重新连接。'; });
+  } catch (x) {
+    sendingWhispers.splice(sendingWhispers.indexOf(pending), 1);
+    const live = app.querySelector(`form[data-form="whisper"][data-peer="${CSS.escape(peer)}"]`);
+    if (live && !live.elements.body.value.trim()) { live.elements.body.value = body; state.drafts[peer] = body; fitComposer(live.elements.body); live.querySelector('[type=submit]').disabled = false; }
+    else state.drafts[peer] = state.drafts[peer] || body;
+    updateChat();
+    const shown = live?.querySelector('.err');
+    if (shown) { shown.textContent = `没发出去，内容已放回输入框。${x.message}，可以再发一次。`; shown.hidden = false; }
+  }
+}
+
 app.addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target;
+  if (form.dataset.form === 'whisper') return sendWhisper(form);
   if (form.dataset.sending) return;
   const kind = form.dataset.form;
   const err = form.querySelector('.err');
@@ -2071,7 +2322,7 @@ app.addEventListener('submit', async (e) => {
   try {
     if (['join', 'password', 'recover'].includes(kind) && f.password !== f.confirm) throw new Error('两次输入的密码不一样');
     if (kind === 'requestcreate') {
-      const input = {sourceWhisperId:form.dataset.source, inputShareId:f.inputShareId || null, instruction:f.instruction, outputScope:'room_new_doc'};
+      const input = {sourceWhisperId:form.dataset.source, inputShareId:f.inputShareId || null, instruction:f.instruction, outputScope:'room_new_doc', target:f.target === 'peer' ? 'peer' : 'mine', ...(f.aiSeatId ? {aiSeatId:f.aiSeatId} : {}), ...(f.reviewAiSeatId ? {reviewAiSeatId:f.reviewAiSeatId} : {})};
       const signature = JSON.stringify(input);
       if (form.dataset.signature !== signature) { form.dataset.signature = signature; form.dataset.clientRequestId = crypto.randomUUID(); }
       const {request} = await post('/api/v1/requests', {...input,clientRequestId:form.dataset.clientRequestId});
@@ -2101,6 +2352,18 @@ app.addEventListener('submit', async (e) => {
       form.elements.displayName.value = result.me.displayName || result.me.owner;
       await load().catch(() => { state.connection = '昵称已保存，其他内容正在重新连接。'; });
       form.querySelector('[data-profile-status]').hidden = false;
+    } else if (kind === 'remote-ask') {
+      await post('/api/remote', { host: form.dataset.host, body: f.body });
+      state.remoteCompose = null;
+      await load(); updateChat(true);
+    } else if (kind === 'remote-settings') {
+      await post(`/api/remote/${encodeURIComponent(form.dataset.remoteId)}/settings`, { askWrites: f.askWrites === 'on', dailyTurns: Number(f.dailyTurns) });
+      await load(); updateChat();
+    } else if (kind === 'remote-say') {
+      const id = form.dataset.remoteId;
+      await post(`/api/remote/${encodeURIComponent(id)}/say`, { body: f.body });
+      delete remoteDrafts[id]; form.elements.body.value = '';
+      await load(); updateChat(true);
     } else if (kind === 'share') {
       const { item } = await post('/api/items', { title: f.title, body: f.body, ...(f.link ? { link: f.link } : {}) });
       state.composing = false;
@@ -2147,13 +2410,6 @@ app.addEventListener('submit', async (e) => {
       if (form.elements.body.value === f.body) { form.elements.body.value = ''; state.drafts[key] = ''; fitComposer(form.elements.body); }
       updateChat(true);
       await load().catch(() => { state.connection = '消息已发送，正在重新连接。'; });
-    } else if (kind === 'whisper') {
-      const { whisper } = await post('/api/whispers', { to: form.dataset.peer, body: f.body });
-      if (!d().whispers.some(w => w.id === whisper.id)) d().whispers.push(whisper);
-      if (form.elements.body.value === f.body) { form.elements.body.value = ''; state.drafts[form.dataset.peer] = ''; fitComposer(form.elements.body); }
-      updateChat(true);
-      // The send is already acknowledged. A refresh failure must not invite a duplicate send.
-      await load().catch(() => { state.connection = '消息已发送，正在重新连接。'; });
     } else if (kind === 'join') {
       const { ai, recoveryCode, me } = await post('/api/redeem', { code: welcomeCode, name: f.name, password: f.password });
       welcomeCommands = ai;
@@ -2161,11 +2417,11 @@ app.addEventListener('submit', async (e) => {
       app.innerHTML = `<div class="welcome">${recoveryHtml(recoveryCode, false, me?.owner ?? f.name.trim())}<details class="auth-ai"><summary>现在连接我的 AI</summary>${commandsHtml(ai, '')}</details></div>`;
     }
   } catch (x) {
-    err.textContent = kind === 'whisper' ? `发送未确认，内容已保留。${x.message}，可以重试。` : x.message;
+    err.textContent = x.message;
     err.hidden = false;
   } finally {
     delete form.dataset.sending;
-    btn.disabled = kind === 'whisper' ? !form.elements.body.value.trim() : false;
+    btn.disabled = false;
   }
 });
 

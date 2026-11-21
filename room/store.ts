@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { inspectFile, inspectChatFile, type Attachment, type RoomFile } from './files.ts';
+import { inspectUpload, MAX_ROOM_FILE_BYTES, type Attachment, type RoomFile } from './files.ts';
 
 export type SeatKind = 'human' | 'ai';
 export const SEAT_KINDS: SeatKind[] = ['human', 'ai'];
@@ -29,6 +29,18 @@ export interface CharacterReaction { owner: string; from: string; level: number;
 /** 外面传进来的文字的上限；超过就拒收，不悄悄截断。 */
 /** 「记住」写进的那份共用文档。 */
 export const MEMORY_DOC = '记住的事';
+/** A reply the person's own AI wrote for them. Nothing is sent until the person sends it. */
+/** A friend (guest) talking to the AI on the host's own computer, after the host said yes. */
+export interface RemoteTurn { id: string; kind: 'guest' | 'ai' | 'error'; body: string; createdAt: string }
+export interface RemoteApproval { id: string; tool: string; path: string; status: 'pending' | 'allowed' | 'denied' | 'expired'; createdAt: string }
+export interface RemoteSession {
+  id: string; host: string; guest: string; status: 'asked' | 'open' | 'declined' | 'closed'; busy: boolean; createdAt: string; updatedAt: string; turns: RemoteTurn[];
+  /** Writes still waiting for the host. */
+  approvals: RemoteApproval[];
+  /** The host's rules for this friend: ask before the AI changes a file, and how many AI rounds per 24 hours. */
+  askWrites: boolean; dailyTurns: number; usedToday: number;
+}
+export interface ReplyDraft { id: string; owner: string; to: string; seatId: string; sourceId: string; body: string; note: string | null; status: 'open' | 'sent' | 'dismissed'; createdAt: string; updatedAt: string }
 export type SearchHit = { kind: 'share' | 'reply' | 'doc' | 'task' | 'whisper' | 'message'; id: string; title: string; snippet: string; seatId: string; at: string };
 
 export const LIMITS = { project: 40, channel: 30, title: 120, body: 20000, doc: 50000, reply: 4000, whisper: 4000, doing: 200, owner: 20, link: 2000, note: 2000 };
@@ -134,6 +146,27 @@ CREATE INDEX IF NOT EXISTS channel_messages_at ON channel_messages(channel_id, c
 CREATE INDEX IF NOT EXISTS items_created ON items(created_at);
 CREATE INDEX IF NOT EXISTS replies_item ON replies(item_id, created_at);
 CREATE INDEX IF NOT EXISTS whispers_pair ON whispers(from_owner, to_owner, created_at);
+CREATE TABLE IF NOT EXISTS whisper_seen (seat_id TEXT NOT NULL REFERENCES seats(id), peer TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (seat_id, peer));
+CREATE TABLE IF NOT EXISTS reply_drafts (
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, to_owner TEXT NOT NULL, seat_id TEXT NOT NULL REFERENCES seats(id),
+  source_whisper_id TEXT NOT NULL REFERENCES whispers(id), body TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (owner, source_whisper_id)
+);
+CREATE TABLE IF NOT EXISTS remote_sessions (
+  id TEXT PRIMARY KEY, host TEXT NOT NULL, guest TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('asked','open','declined','closed')),
+  agent_session TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS remote_turns (
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES remote_sessions(id), kind TEXT NOT NULL CHECK (kind IN ('guest','ai','error')),
+  body TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS remote_approvals (
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES remote_sessions(id), tool TEXT NOT NULL, path TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','allowed','denied','expired')), created_at TEXT NOT NULL, decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS remote_grants (
+  host TEXT NOT NULL, guest TEXT NOT NULL, ask_writes INTEGER NOT NULL DEFAULT 1, daily_turns INTEGER NOT NULL DEFAULT 20, PRIMARY KEY (host, guest)
+);
 `;
 
 export class InputError extends Error {}
@@ -194,6 +227,7 @@ const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string
 const itemOf = (r: Row): Item => ({ id: r.id as string, seatId: r.seat_id as string, title: r.title as string, body: r.body as string, link: r.link as string | null, createdAt: r.created_at as string, replies: Number(r.replies ?? 0), ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
 const replyOf = (r: Row): Reply => ({ id: r.id as string, itemId: r.item_id as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string });
 const whisperOf = (r: Row): Whisper => ({ id: r.id as string, from: r.from_owner as string, to: r.to_owner as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string, ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
+const draftOf = (r: Row): ReplyDraft => ({ id: r.id as string, owner: r.owner as string, to: r.to_owner as string, seatId: r.seat_id as string, sourceId: r.source_whisper_id as string, body: r.body as string, note: (r.note as string | null) ?? null, status: r.status as ReplyDraft['status'], createdAt: r.created_at as string, updatedAt: r.updated_at as string });
 const taskOf = (r: Row): Task => ({ id: r.id as string, title: r.title as string, note: r.note as string | null, status: r.status as TaskStatus, assignee: r.assignee as string | null, createdBy: r.created_by as string, createdAt: r.created_at as string, updatedBy: r.updated_by as string, updatedAt: r.updated_at as string });
 const docMetaOf = (r: Row): DocMeta => ({ id: r.id as string, title: r.title as string, n: Number(r.n), seatId: r.seat_id as string, updatedAt: r.updated_at as string, createdAt: r.created_at as string, projectId: (r.project_id as string | null) ?? null });
 
@@ -207,7 +241,7 @@ const DOC_SELECT = `SELECT d.id, d.created_at, d.project_id, v.n, v.title, v.sea
   JOIN doc_versions v ON v.doc_id = d.id AND v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = d.id)`;
 
 /** Something a person should hear about even when the room page isn't open. Sent by the server's notifier. */
-export interface Notice { seatId: string; kind: 'whisper' | 'request'; title: string; body: string }
+export interface Notice { seatId: string; kind: 'whisper' | 'draft' | 'request' | 'remote'; title: string; body: string }
 
 export class Room {
   /** Set by the server; stays null in tests and the CLI. */
@@ -247,6 +281,9 @@ ALTER TABLE seats_next RENAME TO seats;`);
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
     this.db.exec(SCHEMA);
     this.migrateOptionalRequestInput();
+    this.migrateRequestAcceptance();
+    this.migratePinnedAi();
+    this.migrateRequestReview();
     const seatColumns = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
     if (!seatColumns.some(c => c.name === 'display_name')) this.db.exec('ALTER TABLE seats ADD COLUMN display_name TEXT');
     if (!seatColumns.some(c => c.name === 'notify_url')) this.db.exec('ALTER TABLE seats ADD COLUMN notify_url TEXT');
@@ -270,6 +307,27 @@ ALTER TABLE seats_next RENAME TO seats;`);
   }
 
   private stamp() { return this.now().toISOString(); }
+
+  /** Requests for a friend's AI wait until the friend accepts. Older rows were all for the creator's own AI, so they count as accepted. */
+  private migrateRequestAcceptance() {
+    const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string }[];
+    if (!columns.length || columns.some(c => c.name === 'accepted_at')) return;
+    this.db.exec('ALTER TABLE agent_requests ADD COLUMN accepted_at TEXT; UPDATE agent_requests SET accepted_at = created_at');
+  }
+
+  /** A request can name one exact AI; older rows went to whichever of the owner's AIs claimed first. */
+  private migratePinnedAi() {
+    const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string }[];
+    if (!columns.length || columns.some(c => c.name === 'pinned_ai')) return;
+    this.db.exec('ALTER TABLE agent_requests ADD COLUMN pinned_ai INTEGER NOT NULL DEFAULT 0');
+  }
+
+  /** A second AI can be asked to review the result before it counts as finished. */
+  private migrateRequestReview() {
+    const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string }[];
+    if (!columns.length || columns.some(c => c.name === 'review_ai_seat_id')) return;
+    this.db.exec('ALTER TABLE agent_requests ADD COLUMN review_ai_seat_id TEXT REFERENCES seats(id); ALTER TABLE agent_requests ADD COLUMN review_state TEXT; ALTER TABLE agent_requests ADD COLUMN review_verdict TEXT; ALTER TABLE agent_requests ADD COLUMN review_text TEXT');
+  }
 
   private migrateOptionalRequestInput() {
     const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string; notnull: number }[];
@@ -583,7 +641,8 @@ ALTER TABLE seats_next RENAME TO seats;`);
   }
 
   shareFile(seatId: string, name: string, data: Buffer): Item {
-    const file = inspectFile(name, data);
+    const file = inspectUpload(name, data);
+    this.assertFileSpace(file.size);
     const id = shortId();
     this.db.exec('BEGIN');
     try {
@@ -595,6 +654,12 @@ ALTER TABLE seats_next RENAME TO seats;`);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     return this.item(id)!.item;
+  }
+
+  /** One room-wide cap, so uploads can never fill the disk the database and its backups share. */
+  private assertFileSpace(size: number) {
+    const used = Number((this.db.prepare('SELECT (SELECT COALESCE(SUM(size), 0) FROM attachments) + (SELECT COALESCE(SUM(size), 0) FROM whisper_attachments) AS n').get() as Row).n);
+    if (used + size > MAX_ROOM_FILE_BYTES) throw new InputError(`房间的文件空间满了（上限 ${MAX_ROOM_FILE_BYTES / 1024 ** 3} GB），这个文件放不下`);
   }
 
   file(itemId: string): RoomFile | null {
@@ -873,7 +938,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
 
   sendChatFile(seatId: string, to: string, name: string, data: Buffer, clientMessageId: string): Whisper {
     const me = this.seat(seatId)!;
-    const target = to.trim(), file = inspectChatFile(name, data);
+    const target = to.trim(), file = inspectUpload(name, data);
     const digest = createHash('sha256').update(data).digest('hex');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -884,6 +949,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
         this.db.exec('COMMIT');
         return message;
       }
+      this.assertFileSpace(file.size);
       const message = this.whisper(seatId, target, file.name);
       this.db.prepare('INSERT INTO whisper_attachments (whisper_id,sender_seat_id,client_message_id,name,mime,size,data,sha256) VALUES (?,?,?,?,?,?,?,?)')
         .run(message.id, seatId, clientMessageId, file.name, file.mime, file.size, data, digest);
@@ -903,6 +969,256 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const row = this.db.prepare('SELECT a.name,a.mime,a.size,a.data FROM whisper_attachments a JOIN whispers w ON w.id=a.whisper_id WHERE w.id=? AND (w.from_owner=? OR w.to_owner=?)')
       .get(messageId, actor.owner, actor.owner);
     return row ? { name: String(row.name), mime: String(row.mime), size: Number(row.size), data: Buffer.from(row.data as Uint8Array) } : null;
+  }
+
+  // ---------- AI 起草的回复 ----------
+
+  /** Messages another person's AI sent to `owner` that `owner`'s AI hasn't drafted a reply to yet (last day only, so installing watch doesn't wake the AI for old talk). watch wakes the AI for these. */
+  aiMessagesToWake(owner: string, withinHours = 24): Whisper[] {
+    const since = new Date(this.now().getTime() - withinHours * 3600_000).toISOString();
+    return (this.db.prepare(WHISPER_SELECT + ` JOIN seats s ON s.id = w.seat_id WHERE w.to_owner = ? AND s.kind = 'ai' AND w.from_owner <> ? AND w.created_at > ?
+      AND NOT EXISTS (SELECT 1 FROM reply_drafts r WHERE r.owner = ? AND r.source_whisper_id = w.id) ORDER BY w.created_at, w.rowid LIMIT 20`).all(owner, owner, since, owner) as Row[]).map(whisperOf);
+  }
+
+  /** The AI writes (or rewrites) a reply to one message its person received. Only a draft: the person sends it. `note` is for the person only and is never sent. */
+  draftReply(aiSeatId: string, sourceId: string, body: string, note?: string): ReplyDraft {
+    const me = this.seat(aiSeatId)!;
+    if (me.kind !== 'ai') throw new InputError('只有 AI 能起草回复，人直接发就行');
+    const source = this.db.prepare('SELECT * FROM whispers WHERE id = ?').get(sourceId) as Row | undefined;
+    if (!source || source.to_owner !== me.owner) throw new InputError('这条消息不是发给你主人的');
+    const text = clean(body, LIMITS.whisper, '回复');
+    const hint = note?.trim() ? clean(note, LIMITS.note, '说明') : null;
+    const old = this.db.prepare('SELECT * FROM reply_drafts WHERE owner = ? AND source_whisper_id = ?').get(me.owner, sourceId) as Row | undefined;
+    if (old && old.status !== 'open') throw new InputError(old.status === 'sent' ? '主人已经回过这条了' : '主人说这条不用回');
+    const now = this.stamp();
+    if (old) this.db.prepare('UPDATE reply_drafts SET body = ?, note = ?, seat_id = ?, updated_at = ? WHERE id = ?').run(text, hint, aiSeatId, now, old.id);
+    else this.db.prepare('INSERT INTO reply_drafts (id, owner, to_owner, seat_id, source_whisper_id, body, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(shortId(), me.owner, source.from_owner, aiSeatId, sourceId, text, hint, now, now);
+    const draft = draftOf(this.db.prepare('SELECT * FROM reply_drafts WHERE owner = ? AND source_whisper_id = ?').get(me.owner, sourceId) as Row);
+    const person = this.seats().find(s => s.owner === me.owner && s.kind === 'human');
+    const to = this.seats().find(s => s.owner === draft.to && s.kind === 'human');
+    if (person) this.notifier?.({ seatId: person.id, kind: 'draft', title: `你的 AI 起草了给${to?.displayName ?? draft.to}的回复`, body: `${text.slice(0, 80)}\n${hint ? `${hint.slice(0, 60)}\n` : ''}确认后才会发出` });
+    return draft;
+  }
+
+  // ---------- 朋友用我电脑上的 AI ----------
+
+  private human(owner: string): Seat | undefined { return this.seats().find(s => s.owner === owner && s.kind === 'human'); }
+  private remoteRow(id: string): Row {
+    const row = this.db.prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id) as Row | undefined;
+    if (!row) throw new InputError('没有这个会话');
+    return row;
+  }
+  private remoteOf(row: Row): RemoteSession {
+    const turns = (this.db.prepare('SELECT * FROM (SELECT *, rowid AS n FROM remote_turns WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 200) ORDER BY created_at, n').all(row.id as string) as Row[])
+      .map(t => ({ id: t.id as string, kind: t.kind as RemoteTurn['kind'], body: t.body as string, createdAt: t.created_at as string }));
+    const status = row.status as RemoteSession['status'];
+    const approvals = (this.db.prepare("SELECT * FROM remote_approvals WHERE session_id = ? AND status = 'pending' ORDER BY created_at, rowid").all(row.id as string) as Row[])
+      .map(a => ({ id: a.id as string, tool: a.tool as string, path: a.path as string, status: a.status as RemoteApproval['status'], createdAt: a.created_at as string }));
+    const grant = this.remoteGrant(row.host as string, row.guest as string);
+    return { id: row.id as string, host: row.host as string, guest: row.guest as string, status, busy: status === 'open' && turns.at(-1)?.kind === 'guest', createdAt: row.created_at as string, updatedAt: row.updated_at as string, turns,
+      approvals, askWrites: grant.askWrites, dailyTurns: grant.dailyTurns, usedToday: this.remoteUsed(row.host as string, row.guest as string) };
+  }
+  private remoteGrant(host: string, guest: string) {
+    const row = this.db.prepare('SELECT ask_writes, daily_turns FROM remote_grants WHERE host = ? AND guest = ?').get(host, guest) as Row | undefined;
+    return { askWrites: row ? row.ask_writes === 1 : true, dailyTurns: row ? Number(row.daily_turns) : 20 };
+  }
+  /** AI rounds (answers or failures) for this friend on this computer in the last 24 hours, across all their sessions. */
+  private remoteUsed(host: string, guest: string): number {
+    const since = new Date(this.now().getTime() - 24 * 3600_000).toISOString();
+    return Number((this.db.prepare("SELECT COUNT(*) AS n FROM remote_turns t JOIN remote_sessions s ON s.id = t.session_id WHERE s.host = ? AND s.guest = ? AND t.kind IN ('ai','error') AND t.created_at >= ?").get(host, guest, since) as Row).n);
+  }
+  private remoteCheckQuota(host: string, guest: string) {
+    const { dailyTurns } = this.remoteGrant(host, guest);
+    if (this.remoteUsed(host, guest) >= dailyTurns) throw new InputError(`过去 24 小时的 ${dailyTurns} 轮用满了，等一等，或请${this.human(host)?.displayName ?? host}调高`);
+  }
+  private remoteTouch(id: string) { this.db.prepare('UPDATE remote_sessions SET updated_at = ? WHERE id = ?').run(this.stamp(), id); }
+  private remoteExpire(id: string) { this.db.prepare("UPDATE remote_approvals SET status = 'expired', decided_at = ? WHERE session_id = ? AND status = 'pending'").run(this.stamp(), id); }
+  private remoteTurn(sessionId: string, kind: RemoteTurn['kind'], body: string) {
+    const now = this.stamp();
+    this.db.prepare('INSERT INTO remote_turns (id, session_id, kind, body, created_at) VALUES (?, ?, ?, ?, ?)').run(shortId(), sessionId, kind, body, now);
+    this.db.prepare('UPDATE remote_sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
+  }
+
+  /** A person asks to use another person's AI, on that person's computer. Nothing runs until the host accepts. */
+  remoteAsk(guestSeatId: string, host: string, body: string): RemoteSession {
+    const me = this.seat(guestSeatId)!;
+    if (me.kind !== 'human') throw new InputError('只有人能发起，AI 不行');
+    if (host === me.owner) throw new InputError('自己的 AI 直接用就行');
+    const owner = this.human(host);
+    if (!owner) throw new InputError(`房间里没有「${host}」`);
+    if (!this.seats().some(s => s.owner === host && s.kind === 'ai')) throw new InputError(`${owner.displayName ?? host}还没连接 AI`);
+    if (this.db.prepare("SELECT 1 FROM remote_sessions WHERE host = ? AND guest = ? AND status IN ('asked','open')").get(host, me.owner)) throw new InputError('你们之间已经有一个会话了，在那里接着说');
+    this.remoteCheckQuota(host, me.owner);
+    const text = clean(body, LIMITS.whisper, '要做的事');
+    const id = shortId(), now = this.stamp();
+    this.db.prepare("INSERT INTO remote_sessions (id, host, guest, status, created_at, updated_at) VALUES (?, ?, ?, 'asked', ?, ?)").run(id, host, me.owner, now, now);
+    this.remoteTurn(id, 'guest', text);
+    this.notifier?.({ seatId: owner.id, kind: 'remote', title: `${me.displayName ?? me.owner}想用你电脑上的 AI`, body: `${text.slice(0, 80)}\n你同意后才会开始` });
+    return this.remoteOf(this.remoteRow(id));
+  }
+
+  /** Only the host decides; the guest is told either way. */
+  remoteDecide(hostSeatId: string, id: string, accept: boolean): RemoteSession {
+    const me = this.seat(hostSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'human' || row.host !== me.owner) throw new InputError('只有电脑的主人能决定');
+    if (row.status !== 'asked') throw new InputError('这个会话已经决定过了');
+    this.db.prepare('UPDATE remote_sessions SET status = ?, updated_at = ? WHERE id = ?').run(accept ? 'open' : 'declined', this.stamp(), id);
+    const guest = this.human(row.guest as string);
+    if (guest) this.notifier?.({ seatId: guest.id, kind: 'remote', title: `${me.displayName ?? me.owner}${accept ? '同意了，对方电脑上的 AI 开始做' : '没同意'}`, body: '打开房间看看' });
+    return this.remoteOf(this.remoteRow(id));
+  }
+
+  remoteSay(guestSeatId: string, id: string, body: string): RemoteSession {
+    const me = this.seat(guestSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'human' || row.guest !== me.owner) throw new InputError('只有发起的人能接着说');
+    if (row.status !== 'open') throw new InputError(row.status === 'asked' ? '对方还没同意' : '这个会话已经结束了');
+    this.remoteCheckQuota(row.host as string, me.owner);
+    this.remoteTurn(id, 'guest', clean(body, LIMITS.whisper, '消息'));
+    return this.remoteOf(this.remoteRow(id));
+  }
+
+  /** Either person can end it at any time; the host's computer stops taking new messages. */
+  remoteClose(seatId: string, id: string): RemoteSession {
+    const me = this.seat(seatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'human' || (row.host !== me.owner && row.guest !== me.owner)) throw new InputError('没有这个会话');
+    if (!['asked', 'open'].includes(row.status as string)) throw new InputError('这个会话已经结束了');
+    this.db.prepare("UPDATE remote_sessions SET status = 'closed', updated_at = ? WHERE id = ?").run(this.stamp(), id);
+    this.remoteExpire(id);
+    const other = this.human((row.host === me.owner ? row.guest : row.host) as string);
+    if (other) this.notifier?.({ seatId: other.id, kind: 'remote', title: `${me.displayName ?? me.owner}结束了用电脑 AI 的会话`, body: '打开房间看看' });
+    return this.remoteOf(this.remoteRow(id));
+  }
+
+  /** Sessions this person hosts or joined: everything open or waiting, plus the last few that ended. */
+  remoteSessions(owner: string): RemoteSession[] {
+    return (this.db.prepare("SELECT * FROM remote_sessions WHERE (host = ? OR guest = ?) ORDER BY status IN ('asked','open') DESC, updated_at DESC LIMIT 10").all(owner, owner) as Row[]).map(r => this.remoteOf(r));
+  }
+
+  /** For the host's AI (its watch): open sessions whose latest message is the guest's, with what to say. */
+  remoteWork(aiSeatId: string): { id: string; guest: string; agentSession: string | null; turnId: string; messages: string[] }[] {
+    const me = this.seat(aiSeatId)!;
+    if (me.kind !== 'ai') throw new InputError('只有 AI 能接');
+    return (this.db.prepare("SELECT * FROM remote_sessions WHERE host = ? AND status = 'open' ORDER BY updated_at").all(me.owner) as Row[]).flatMap(row => {
+      const turns = this.remoteOf(row).turns;
+      const after = turns.findLastIndex(t => t.kind !== 'guest');
+      const fresh = turns.slice(after + 1);
+      return fresh.length ? [{ id: row.id as string, guest: row.guest as string, agentSession: (row.agent_session as string | null) ?? null, turnId: fresh.at(-1)!.id, messages: fresh.map(t => t.body) }] : [];
+    });
+  }
+
+  remoteReply(aiSeatId: string, id: string, input: { body: string; agentSession?: string; failed?: boolean }): RemoteSession {
+    const me = this.seat(aiSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'ai' || row.host !== me.owner) throw new InputError('没有这个会话');
+    if (row.status !== 'open') throw new InputError('这个会话已经结束了');
+    this.remoteTurn(id, input.failed ? 'error' : 'ai', clean(input.body, LIMITS.doc, '回复'));
+    this.remoteExpire(id);
+    if (input.agentSession) this.db.prepare('UPDATE remote_sessions SET agent_session = ? WHERE id = ?').run(input.agentSession, id);
+    const guest = this.human(row.guest as string), host = this.human(row.host as string);
+    if (guest) this.notifier?.({ seatId: guest.id, kind: 'remote', title: `${host?.displayName ?? row.host}电脑上的 AI 回了`, body: input.body.slice(0, 80) });
+    return this.remoteOf(this.remoteRow(id));
+  }
+
+  /** The host's watch asks before the AI changes a file. Allowed at once when the host said this friend needn't be asked. */
+  remoteApprovalAsk(aiSeatId: string, id: string, input: { tool: string; path: string }): RemoteApproval {
+    const me = this.seat(aiSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'ai' || row.host !== me.owner) throw new InputError('没有这个会话');
+    if (row.status !== 'open') throw new InputError('这个会话已经结束了');
+    // Each ask may reach the host's phone: at most 10 per round (since the AI last answered).
+    const since = (this.db.prepare("SELECT MAX(created_at) AS t FROM remote_turns WHERE session_id = ? AND kind IN ('ai','error')").get(id) as Row).t as string | null;
+    if (Number((this.db.prepare('SELECT COUNT(*) AS n FROM remote_approvals WHERE session_id = ? AND created_at > ?').get(id, since ?? '') as Row).n) >= 10) throw new InputError('这一轮已经请示了 10 次，剩下的先不改');
+    const { askWrites } = this.remoteGrant(row.host as string, row.guest as string);
+    const approvalId = shortId(), now = this.stamp(), path = clean(input.path, 300, '文件');
+    this.db.prepare('INSERT INTO remote_approvals (id, session_id, tool, path, status, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(approvalId, id, clean(input.tool, 40, '工具'), path, askWrites ? 'pending' : 'allowed', now, askWrites ? null : now);
+    if (askWrites) {
+      this.remoteTouch(id);
+      const host = this.human(row.host as string), guest = this.human(row.guest as string);
+      if (host) this.notifier?.({ seatId: host.id, kind: 'remote', title: `${guest?.displayName ?? row.guest}那边的 AI 想改 ${path}`, body: '在你电脑上给朋友的文件夹里。打开房间决定' });
+    }
+    return this.remoteApproval(id, approvalId);
+  }
+
+  remoteApproval(id: string, approvalId: string): RemoteApproval {
+    const a = this.db.prepare('SELECT * FROM remote_approvals WHERE id = ? AND session_id = ?').get(approvalId, id) as Row | undefined;
+    if (!a) throw new InputError('没有这个请示');
+    return { id: a.id as string, tool: a.tool as string, path: a.path as string, status: a.status as RemoteApproval['status'], createdAt: a.created_at as string };
+  }
+
+  remoteApprovalFor(aiSeatId: string, id: string, approvalId: string): RemoteApproval {
+    const me = this.seat(aiSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'ai' || row.host !== me.owner) throw new InputError('没有这个会话');
+    return this.remoteApproval(id, approvalId);
+  }
+
+  /** Only the host decides. `always` stops asking about this friend's writes until the host turns it back on. */
+  remoteApprovalDecide(hostSeatId: string, id: string, approvalId: string, allow: boolean, always = false): RemoteSession {
+    const me = this.seat(hostSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'human' || row.host !== me.owner) throw new InputError('只有电脑的主人能决定');
+    if (this.remoteApproval(id, approvalId).status !== 'pending') throw new InputError('这一项已经决定过，或者 AI 那一轮已经结束了');
+    this.db.prepare('UPDATE remote_approvals SET status = ?, decided_at = ? WHERE id = ?').run(allow ? 'allowed' : 'denied', this.stamp(), approvalId);
+    if (allow && always) this.remoteSetGrant(row.host as string, row.guest as string, { askWrites: false });
+    this.remoteTouch(id);
+    return this.remoteOf(this.remoteRow(id));
+  }
+
+  /** The host's rules for the friend in this session; they carry over to later sessions with the same friend. */
+  remoteSettings(hostSeatId: string, id: string, input: { askWrites?: boolean; dailyTurns?: number }): RemoteSession {
+    const me = this.seat(hostSeatId)!, row = this.remoteRow(id);
+    if (me.kind !== 'human' || row.host !== me.owner) throw new InputError('只有电脑的主人能改');
+    if (input.dailyTurns !== undefined && !(Number.isInteger(input.dailyTurns) && input.dailyTurns >= 1 && input.dailyTurns <= 100)) throw new InputError('每天轮数要在 1 到 100 之间');
+    this.remoteSetGrant(row.host as string, row.guest as string, input);
+    this.remoteTouch(id);
+    return this.remoteOf(this.remoteRow(id));
+  }
+  private remoteSetGrant(host: string, guest: string, input: { askWrites?: boolean; dailyTurns?: number }) {
+    const next = { ...this.remoteGrant(host, guest), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
+    this.db.prepare('INSERT INTO remote_grants (host, guest, ask_writes, daily_turns) VALUES (?, ?, ?, ?) ON CONFLICT (host, guest) DO UPDATE SET ask_writes = excluded.ask_writes, daily_turns = excluded.daily_turns')
+      .run(host, guest, next.askWrites ? 1 : 0, next.dailyTurns);
+  }
+
+  /** Open drafts waiting for `owner` to send or drop, oldest first. */
+  replyDrafts(owner: string): ReplyDraft[] {
+    return (this.db.prepare("SELECT * FROM reply_drafts WHERE owner = ? AND status = 'open' ORDER BY created_at, rowid").all(owner) as Row[]).map(draftOf);
+  }
+
+  private openDraft(humanSeatId: string, id: string): { me: Seat; draft: ReplyDraft } {
+    const me = this.seat(humanSeatId)!;
+    const row = this.db.prepare('SELECT * FROM reply_drafts WHERE id = ? AND owner = ?').get(id, me.owner) as Row | undefined;
+    if (!row) throw new InputError('没有这份草稿');
+    const draft = draftOf(row);
+    if (draft.status !== 'open') throw new InputError(draft.status === 'sent' ? '这份草稿已经发出去了' : '这份草稿已经不用了');
+    return { me, draft };
+  }
+
+  /** The person sends the draft (as written, or edited) as their own message. */
+  sendDraft(humanSeatId: string, id: string, body?: string): Whisper {
+    const { draft } = this.openDraft(humanSeatId, id);
+    const whisper = this.whisper(humanSeatId, draft.to, body ?? draft.body);
+    this.db.prepare("UPDATE reply_drafts SET status = 'sent', updated_at = ? WHERE id = ?").run(this.stamp(), id);
+    return whisper;
+  }
+
+  dismissDraft(humanSeatId: string, id: string): void {
+    this.openDraft(humanSeatId, id);
+    this.db.prepare("UPDATE reply_drafts SET status = 'dismissed', updated_at = ? WHERE id = ?").run(this.stamp(), id);
+  }
+
+  /**
+   * AI 上次看过和 peer 的悄悄话以后，这段对话里别人说的新话（不含它自己发的），最多 20 句，旧的在前。
+   * 只认 whisper_seen：read_room 只给它看发给主人的话，主人自己在网页上说的它没看到，不能按 seat.readAt 算看过。
+   */
+  unseenWhispers(aiSeatId: string, peer: string): Whisper[] {
+    const me = this.seat(aiSeatId)!;
+    const since = ((this.db.prepare('SELECT at FROM whisper_seen WHERE seat_id = ? AND peer = ?').get(aiSeatId, peer) as Row | undefined)?.at as string | undefined) ?? '';
+    const rows = this.db.prepare(WHISPER_SELECT + ' WHERE ((w.from_owner = ? AND w.to_owner = ?) OR (w.from_owner = ? AND w.to_owner = ?)) AND w.created_at > ? AND w.seat_id <> ? ORDER BY w.created_at DESC, w.rowid DESC LIMIT 20')
+      .all(peer, me.owner, me.owner, peer, since, aiSeatId) as Row[];
+    return rows.map(whisperOf).reverse();
+  }
+
+  /** 记下这个 AI 看过了和这些人的悄悄话。 */
+  markWhispersSeen(aiSeatId: string, peers: string[]) {
+    const at = this.stamp(), up = this.db.prepare('INSERT INTO whisper_seen (seat_id, peer, at) VALUES (?, ?, ?) ON CONFLICT (seat_id, peer) DO UPDATE SET at = excluded.at');
+    for (const peer of new Set(peers)) up.run(aiSeatId, peer, at);
   }
 
   /** owner 能看到的悄悄话（发出的和收到的）；withOwner 指定只看和某人的。旧的在前。 */
@@ -975,7 +1291,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
       (SELECT COUNT(*) FROM whispers) || '.' || (SELECT COUNT(*) || COALESCE(MAX(updated_at), '-') FROM tasks) || '.' || COALESCE((SELECT group_concat(id || COALESCE(doing_at, '-') || COALESCE(display_name, '-'), ',') FROM seats WHERE token_hash NOT LIKE 'revoked:%'), '') AS v`).get() as Row;
     const requests = this.db.prepare('SELECT id, revision FROM agent_requests ORDER BY id').all().map(r => `${r.id}:${r.revision}`).join(',');
     const reactions = this.reactions().map(r => `${r.owner}:${r.revision}:${r.level}`).join(',');
-    const team = (this.db.prepare("SELECT (SELECT COUNT(*) FROM channel_messages) || '.' || (SELECT group_concat(id || COALESCE(archived_at, '-') || name) FROM projects) || '.' || (SELECT group_concat(id || COALESCE(archived_at, '-') || name) FROM channels) AS t").get() as Row).t;
+    const team = (this.db.prepare("SELECT (SELECT COUNT(*) || COALESCE(MAX(updated_at), '-') FROM reply_drafts) || '.' || (SELECT COUNT(*) || COALESCE(MAX(updated_at), '-') FROM remote_sessions) || '.' || (SELECT COUNT(*) FROM channel_messages) || '.' || COALESCE((SELECT group_concat(id || COALESCE(archived_at, '-') || name) FROM projects), '') || '.' || COALESCE((SELECT group_concat(id || COALESCE(archived_at, '-') || name) FROM channels), '') AS t").get() as Row).t;
     return createHash('sha1').update(`${r.v}.${grown}.${reactions}.${JSON.stringify(this.appearances())}.${requests}.${this.scene()}.${team}`).digest('hex').slice(0, 12);
   }
 }

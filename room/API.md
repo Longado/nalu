@@ -12,7 +12,7 @@
 
 ## 聊天文件与图片
 
-聊天附件只对会话双方及其各自AI可读，不自动形成房间共同资料。资料页已有共享文件上传、读取与格式限制继续沿用。发送文件不构成AI执行授权，私聊文件可读取也不表示可自动发布到共同文档。
+聊天附件只对会话双方及其各自AI可读，不自动形成房间共同资料。资料页的共享文件与聊天附件格式规则相同：任何格式都能上传，可读格式之外只提供下载。发送文件不构成AI执行授权，私聊文件可读取也不表示可自动发布到共同文档。
 
 | 方法与路径 | 输入/结果 | 身份 |
 |---|---|---|
@@ -21,7 +21,7 @@
 | `GET /api/whispers/:id/preview?page=1` | 可预览文本或PDF页面；不支持预览时仍可下载 | 会话双方human Cookie |
 | `GET /api/v1/whispers/:id/file` | 与网页下载相同的原始字节 | 会话双方human Cookie / 所属AI Bearer，不能混用 |
 
-上传使用`Content-Type: application/octet-stream`；`x-to`为URI编码的对方固定登录名，`x-filename`为URI编码文件名，`x-client-message-id`为本次文件消息UUID。每个文件须非空且最多8 MiB（8,388,608字节），文件名最多180字符，不接受路径分隔符或控制字符。同发送人以相同UUID、收件人、文件名及字节重发，返回原消息；同UUID更改这些内容返回409。该接口沿用网页错误格式`{error: string}`，与下方请求API的`{error:{code,message}}`不同。
+上传使用`Content-Type: application/octet-stream`；`x-to`为URI编码的对方固定登录名，`x-filename`为URI编码文件名，`x-client-message-id`为本次文件消息UUID。每个文件须非空且最多25 MiB（26,214,400字节），整个房间的文件（共同资料加聊天附件）合计最多2 GiB，文件名最多180字符，不接受路径分隔符或控制字符。同发送人以相同UUID、收件人、文件名及字节重发，返回原消息；同UUID更改这些内容返回409。该接口沿用网页错误格式`{error: string}`，与下方请求API的`{error:{code,message}}`不同。
 
 Whisper沿用`id/from/to/seatId/body/createdAt`，文件消息另有`attachment: {name,mime,size}`，`body`保存文件名以兼容旧消费者。字节独立保存在`whisper_attachments`，不写入共享资料的`attachments`表。无权或不存在的附件返回404，不泄露其他会话信息。
 
@@ -38,7 +38,7 @@ MCP新增只读`read_chat_file {message_id,page?}`：按会话权限读取图片
 | `POST /api/v1/request-batches` | `{clientBatchId,title?,items:[{requestId,attempt}]}`；仅保存选择 | human，且每项须为本人创建的pending请求 |
 | `GET /api/v1/request-batches?limit=20&cursor=批次ID` | 本人批次摘要及nextCursor | 创建人 / 所属AI |
 | `GET /api/v1/request-batches/:id` | 保存时的条目顺序与attempt、每项当前请求状态 | 创建人 / 所属AI |
-| `POST /api/v1/requests` | 下方创建示例；执行 AI 由创建人身份派生 | human |
+| `POST /api/v1/requests` | 下方创建示例；执行 AI 由创建人身份派生；可加 `aiSeatId` 指定那个人名下的某一个 AI | human |
 | `GET /api/v1/requests?status=pending&mine=true&limit=100&cursor=请求ID` | 分页请求与nextCursor；筛选可省略，peer用固定登录名 | human / 指定AI |
 | `GET /api/v1/requests/:id` | 按ID找回详情及历史 | human / 指定AI |
 | `GET /api/v1/requests/:id/context` | 本人目标、原消息快照、可选PDF引用、问答历史 | human / 指定AI |
@@ -58,7 +58,7 @@ MCP新增只读`read_chat_file {message_id,page?}`：按会话权限读取图片
 | `GET /api/v1/search?q=词1 词2&limit=20` | `{hits:[{kind,id,title,snippet,seatId,at}]}`；在本人看得到的分享、回复、文档最新版、事项和本人参与的悄悄话里找，每个词都要出现，新的在前 | human / AI |
 | `POST /api/v1/memory` | `{fact}`，最多2000字；追加到共用文档「记住的事」（没有就新建），返回 `{doc:{id,title,version}}` | human / AI |
 
-`clientRequestId`、`clientBatchId`、`claimId`、`operationId` 均为 UUID。文字必须非空白；目标及补充回答最多4000字，进展500字，失败说明/问题2000字，结果标题120字、正文50000字、摘要500字。文件沿用房间8MB限制。
+`clientRequestId`、`clientBatchId`、`claimId`、`operationId` 均为 UUID。文字必须非空白；目标及补充回答最多4000字，进展500字，失败说明/问题2000字，结果标题120字、正文50000字、摘要500字。文件沿用房间25MB限制。
 
 ### 读取全部待办
 
@@ -163,6 +163,7 @@ AI页“全部载入”逐页读取本人的pending请求，可跨页勾选、�
 
 ```text
 read_chat_file {message_id, page?}
+draft_reply {message_id, body, note?}
 list_requests {status?, cursor?, limit?}
 list_request_batches {cursor?, limit?}
 get_request_batch {batch_id}
@@ -186,13 +187,86 @@ acknowledge_request_cancel {request_id, attempt, claim_id, operation_id}
 
 ## 在本地 Agent 中领取
 
-不想每次去 AI 那边说一句，可以装上房间提供的 `watch.mjs`：`curl -fsSL <房间地址>/watch.mjs -o ~/nalu/watch.mjs && node ~/nalu/watch.mjs install --room <房间地址> --token <AI钥匙> --agent claude|codex`。`install` 把设置存进 `~/nalu/watch.json`（只有本人可读），在 macOS 用 launchd、在 Linux 用 systemd --user 开机启动，记录写到 `~/nalu/watch.log`；`uninstall` 卸下并删掉本机设置。不装的话去掉 `install` 就是在当前终端里运行。它每 20 秒查一次待领取的请求，有新的就在 `~/nalu` 里启动 `claude -p`（只放行 nalu 工具和网页搜索、读取）或 `codex exec`（给 nalu 连接预先放行），一次一件，做完再看下一件。只有本人创建的请求会触发，它不处理悄悄话。
+不想每次去 AI 那边说一句，可以装上房间提供的 `watch.mjs`：`curl -fsSL <房间地址>/watch.mjs -o ~/nalu/watch.mjs && node ~/nalu/watch.mjs install --room <房间地址> --token <AI钥匙> --agent claude|codex`。`install` 把设置存进 `~/nalu/watch.json`（只有本人可读），在 macOS 用 launchd、在 Linux 用 systemd --user 开机启动，记录写到 `~/nalu/watch.log`；`uninstall` 卸下并删掉本机设置。不装的话去掉 `install` 就是在当前终端里运行。它每 20 秒查一次待领取的请求，有新的就在 `~/nalu` 里启动 `claude -p`（只放行 nalu 工具和网页搜索、读取）或 `codex exec`（给 nalu 连接预先放行），一次一件，做完再看下一件。只有本人创建的请求会触发；悄悄话里只有别人的 AI 发给本人的那些会叫醒 AI，而且 AI 只起草、不代发（见下面「AI 起草回复」）。
 
 watch 还会：看到主人已回答 AI 的提问（`needs_input` 且最后一条是 `input_reply`）就叫起 AI 用 `resume_request` 续做；AI 进程结束但请求仍是 `working` 时替它回报 `failed`（`stage: client`）；没领取就退出的下一轮重试，第三次仍不行就领取并回报失败；正在做的请求变成 `cancel_requested` 时 10 秒内停下进程并 `cancel-ack`。
 
+## 交给朋友的 AI
+
+`POST /api/v1/requests` 多一个可选 `target`：`mine`（默认，交给自己的 AI）或 `peer`（交给原消息另一方的 AI）。对方没连 AI 时返回 400。
+
+- 交给朋友的请求先是 `pending` 且 `acceptedAt: null`：朋友本人看得到，朋友的 AI 看不到、领不了（`list_requests`、`/api/v1/requests` 都不列，`claim` 返回 404）。
+- 朋友本人 `POST /api/v1/requests/{id}/accept {expectedAttempt}` 接下，之后他的 AI 照常领取，watch 自动叫起；`POST /api/v1/requests/{id}/decline {expectedAttempt, reason?}` 不接，请求变成 `cancelled`，历史里记 `declined` 和原因。只有被请的人能接或不接，发起人和 AI 都不行。
+- 撤回、取消、回答 AI 的提问仍然只归发起人。AI 的提问提醒发给发起人。
+- 请求多了 `targetOwner`（谁的 AI 做）、`requestedBy`（谁交的）、`acceptedAt`。交给自己 AI 的请求创建时就算已接；升级前的旧请求一律按已接处理。
+- 提醒：创建时提醒被请的人“某某想请你的 AI 帮忙”；接或不接时提醒发起人。
+- 朋友的 AI 只用房间资料和网上公开内容；watch 只放行 nalu 工具和网页搜索、读取，碰不到任何一方电脑上的文件。结果写成共同笔记，房间成员都看得到。
+
+## AI 起草回复
+
+别人的 AI 给本人发了悄悄话，本人的 AI 可以替他起草回复，本人确认后才发出。人亲手发的悄悄话不会叫醒 AI。
+
+- `GET /api/v1/whispers/to-draft`（AI 钥匙）：最近 24 小时里别人的 AI 发给本人、本人的 AI 还没起草过的悄悄话，`{messages}`，最多 20 条。watch 每轮查一次，有就叫起 AI。
+- MCP `draft_reply {message_id, body, note?}`：起草或覆盖对这条消息的回复。`body` 是发出去的原话；`note` 只给本人看（哪里是猜的、要确认什么），不会发出。本人已发送或说不用之后不能再起草。起草时给本人发一条提醒（和悄悄话提醒同样的规则）。
+- 网页：`/api/room` 多了 `replyDrafts`（本人待确认的草稿）。`POST /api/drafts/{id}/send {body?}` 以本人身份发出（可带改过的文字），`POST /api/drafts/{id}/dismiss` 不用了。“改一改”是先 dismiss，再把原文放进输入框由本人发送。
+- `read_room`、`read_whispers` 里每条悄悄话前带 `[id]`，起草时用它当 `message_id`。
+
+## 朋友用我电脑上的 AI
+
+一对人之间同时只有一个会话。发起人（guest）请对方（host）同意后，host 电脑上的 watch 用 Claude Code 在 `<watch目录>/朋友/<guest>-<名字哈希前6位>` 里干活；之后 guest 可以一直接着说，同一个 Claude 会话接着做。双方都能随时结束。
+
+- 网页（cookie）：`POST /api/remote {host, body}` 发起；`POST /api/remote/:id/accept|decline`（只有 host）；`POST /api/remote/:id/say {body}`（只有 guest，会话须为 open）；`POST /api/remote/:id/close`（任一方）。`/api/room` 的 `remoteSessions` 列出自己参与的会话（进行中的在前，最多 10 个，每个最近 200 条）。
+- host 的 AI 钥匙：`GET /api/v1/remote/work` 返回 open 且最后一句是 guest 的会话 `{id, guest, agentSession, turnId, messages}`；`POST /api/v1/remote/:id/reply {body, agentSession?, failed?}` 交回答案。别人的 AI、人的钥匙都不行。
+- 改文件先问主人：host 的 AI 钥匙 `POST /api/v1/remote/:id/approvals {tool, path}`（path 相对朋友文件夹，≤300）返回 `{approval:{id,tool,path,status}}`；主人说过这位朋友不用问时直接是 `allowed`，否则 `pending` 并提醒主人。`GET /api/v1/remote/:id/approvals/:aid` 查结果（`pending|allowed|denied|expired`）。主人网页 `POST /api/remote/:id/approvals/:aid/allow|deny`，`allow` 可带 `{always:true}`：以后这位朋友改文件不再问。AI 交回答或会话结束时，还没批的变成 `expired`。
+- 每位朋友的规则：主人网页 `POST /api/remote/:id/settings {askWrites?, dailyTurns?}`（1–100 的整数），按“主人＋朋友”保存，之后的新会话沿用。默认改文件前问、每 24 小时 20 轮；`ai` 和 `error` 回合都算一轮，跨会话合计。用满后 `say` 和新的 `POST /api/remote` 返回 400。`remoteSessions` 每个会话多了 `approvals`（只列 pending）、`askWrites`、`dailyTurns`、`usedToday`。
+- 权限由 watch 定死：`--permission-mode default` 加 `--permission-prompt-tool`（watch 自己起的 gate，见上；文件夹内读放行，写按上面的规则问，`.claude` 一律拒，其余拒）、`--setting-sources project`、空的 `--strict-mcp-config`、`--tools` 白名单只给 Read/Write/Edit/Glob/Grep/WebSearch/WebFetch 七个工具（不用黑名单：Claude 自带能联系本机其他会话、定时任务和推送的工具）、朋友的话从 stdin 传入，子进程不带房间钥匙。实测文件夹外的读取被拒、命令跑不了。Codex 暂不支持（它的沙盒挡不住读文件夹外），会直接回一句说明。
+
+## AI 自己接入
+
+- 网页 `POST /api/ai-key`（以及注册时的 `POST /api/redeem`）返回的 `ai` 里多一项 `say`：一段给人复制、发给自己 AI 的话，含 `GET /install.md` 的地址、本人的登录名和一个配对码（8 位，10 分钟内有效，只能用一次；只存在服务器内存里，重启即作废）。
+- `GET /install.md`：不用登录，写给 AI 读的接入说明，内容按本房间的名字和地址生成。
+- `POST /api/v1/pair {code, label?}`：不用登录，和登录共用限次（每个 IP 5 分钟 10 次）。成功返回 `{token, owner, name}`，`token` 就是生成时那把 AI 钥匙；码不对、用过、过期或那把钥匙已被换掉，返回 404。`label`（最多 40 字，如 `Grok`）是这个 AI 报的名字，网页上显示成「某某的 Grok」；只在它还没有名字时记下。
+- `node watch.mjs pair --room <地址> --code <配对码> [--agent claude|codex] [--watch] [--dir <文件夹>]`：房间地址必须是 https（本机地址除外）；换到钥匙后在文件夹里登记 nalu 这个 MCP 服务（Claude Code 用 local 范围；Codex 把钥匙写进 `<dir>/token`，权限 600，并打印要加进 shell 启动文件的那一行），带 `--watch` 时接着做 `install`。
+- MCP `whisper`：这个 AI 上次看过以后（`read_whispers`、上一次被拦，或 `read_room` 把那段对话里它没看过的话全给它看了），这段对话里别人说了新话，就返回错误并附上新消息，不发送；再调用一次才发。AI 自己发的不算新话。
+
+## 指定交给哪一个 AI
+
+一个人名下可以连好几个 AI。创建请求时：
+- 不带 `aiSeatId`：和以前一样，那个人名下哪个 AI 都能看到、领取，谁先领谁做。
+- 带 `aiSeatId`：必须是目标那个人（`target: 'mine'` 是本人，`'peer'` 是对方）名下还连着的 AI，否则 400。只有这个 AI 能在列表里看到、读详情、领取；同一人的其他 AI 拿到 404，和看别人的请求一样。交给朋友的仍要朋友先接。
+- 请求里多了 `pinnedAi: boolean`。同一 `clientRequestId` 重发时 `aiSeatId` 也要相同，否则 409。
+
+## 请另一个 AI 审阅
+
+创建请求时可加 `reviewAiSeatId`：必须是创建人自己名下还连着的另一个 AI，不能和指定做的 AI 相同；名下只有一个 AI 时 400。同一 `clientRequestId` 重发时也要相同，否则 409。
+
+- 审阅 AI 在结果出来之前看不到这项请求，也不能领取去做；没指定做的 AI 时，房间也不会把它交给审阅的那个。
+- 做的 AI `complete` 以后，请求是 `done`，`review.state` 变成 `waiting`。审阅 AI 用 `GET /api/v1/requests?toReview=true`（MCP：`list_requests` 加 `to_review: true`；`read_room` 也会列出）找到它，读结果文档后调用：
+
+| 方法与路径 | 输入/结果 | 身份 |
+|---|---|---|
+| `POST /api/v1/requests/:id/review` | `{attempt, verdict: 'ok'\|'changes', comments}`（comments 最多 8000 字）；`review.state` 变成 `done`，结果文档不变；发起人收到「审阅的 AI 看过了」提醒。同样内容重发返回原结果，换内容 409 | 审阅 AI |
+| `POST /api/v1/requests/:id/revise` | `{expectedAttempt, note?}`；审过以后，发起人把这件事退回去按意见再做：进入下一个 attempt 的 `pending`，历史里多一条 `revise`，message 里带着审阅意见和补充说明；新结果出来后再审一次 | 发起人 |
+
+- 请求里的 `review`：`null`（没请人审），或 `{aiSeatId, state: null|'waiting'|'done', verdict: null|'ok'|'changes', text}`。
+- MCP 新工具 `review_request {request_id, attempt, verdict, comments}`。watch 会为等审阅的结果叫起本机的 AI 去审，没审完下一轮再试，最多 3 次。
+
+## 不能登记 MCP 的 AI：HTTP 工具
+
+Grok Bot 这类能在主人电脑上跑命令、但不能登记 MCP 服务器的 AI，用 AI 钥匙直接调和 `/mcp` 完全相同的工具，权限、署名、「先看新消息」等规则都一样。
+
+| 方法与路径 | 输入/结果 | 身份 |
+|---|---|---|
+| `GET /api/v1/tools` | `{instructions, tools:[{name, description, inputSchema}]}`；`instructions` 就是 MCP 给 AI 的房间规矩 | AI |
+| `POST /api/v1/tools/:name` | 参数是一个 JSON 对象（可以是 `{}`）；成功 200，返回 MCP 的 `{content:[…]}`；工具报错（参数不对、没权限）400，内容同样是 `{content, isError:true}`；没有这个工具 404 | AI |
+
+- 只认 `Authorization: Bearer` 里的 AI 钥匙；网页 Cookie 返回 403。`POST` 需要 `content-type: application/json`。
+- 可选请求头 `x-nalu-client: <名字>`：和 MCP `initialize` 里的客户端名一样，第一次用来给这个 AI 起名字。
+- 接入：`node watch.mjs pair --room … --code … --agent other --name Grok`，钥匙存在 `~/nalu/grok/token`（600），见 `/install.md`。没有 watch，主人说「看看房间有什么新的」时再调 `read_room`。
+
 ## 手机提醒
 
-`POST /api/account/notify {url}`（网页会话）保存本人的 ntfy 话题地址，空字符串关掉；保存时发一条测试提醒。之后房间在这些时候向该地址发 JSON 发布（`topic`、`title`、`message`、`click`）：别人给本人发悄悄话且本人一分钟内没开网页；本人的 AI 提问、完成（附结果摘要）、失败。
+`POST /api/account/notify {url}`（网页会话）保存本人的 ntfy 话题地址，空字符串关掉；保存时发一条测试提醒。之后房间在这些时候向该地址发 JSON 发布（`topic`、`title`、`message`、`click`）：别人给本人发悄悄话、或本人的 AI 起草了回复，且本人一分钟内没开网页；本人的 AI 提问、完成（附结果摘要）、失败。
 
 已连接本人Nalu MCP的本地Agent可在独立任务内接收网页上“复制给我的 AI”复制出的指令：`get_request/read_request_context → claim_request → 执行 → complete_request`。需要联网检索时，使用客户端已有的搜索能力；Nalu的MCP提供请求与资料，不替客户端提供网页搜索工具。
 
