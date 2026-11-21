@@ -10,6 +10,8 @@ BACKUP="$DATA/deploy-backups/full-$STAMP"
 test -f "$APP/room/server.ts"
 test -f "$DATA/room.db"
 mkdir -m 700 "$BACKUP"
+# The env file holds secrets; only root (systemd) needs to read it.
+chmod 600 /etc/nalu.env
 cp -p /etc/nalu.env /etc/caddy/Caddyfile /etc/systemd/system/nalu.service "$BACKUP/"
 if ! command -v pdftotext >/dev/null || ! command -v pdftoppm >/dev/null || ! command -v pdfinfo >/dev/null; then
   apt-get update

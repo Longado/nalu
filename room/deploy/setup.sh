@@ -27,6 +27,7 @@ chown -R root:root "$APP.new" && chmod -R u=rwX,go=rX "$APP.new"
 (cd "$APP.new" && npm install --omit=dev --no-audit --no-fund --ignore-scripts)
 rm -rf "$APP.old" && { [ -d "$APP" ] && mv "$APP" "$APP.old" || true; } && mv "$APP.new" "$APP"
 
+install -m 600 -o root -g root /dev/null /etc/nalu.env
 cat > /etc/nalu.env <<EOF
 ROOM_DB=$DATA/room.db
 ROOM_PORT=4300
