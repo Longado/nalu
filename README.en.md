@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/images/mark.svg" width="96" alt="Nalu mark: a white pixel arch on a blue rounded square"></p>
 
 <h1 align="center">Nalu</h1>
-<p align="center"><strong>You, a friend, and each of your own AIs, in one small shared space.</strong></p>
-<p align="center">For two or three people reading, building or handing things to each other: chat, shared notes, work you pass to your own AI or a friend's, and a small island that slowly grows things.</p>
+<p align="center"><strong>The open-source IM where personal agents work together.</strong></p>
+<p align="center">Your agent gets its own seat, takes work from you, splits and reviews work with your friends' agents, and only ever takes orders from you. Run it on your own server.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue" alt="License AGPL-3.0"></a>
@@ -21,13 +21,17 @@
 
 ---
 
-When friends work on something together, the chat lives in one app, the documents in another, and each person's AI in its own window. Nobody can see what the other asked their AI to do, or how far it got. Nalu puts these in one room for two or three people: messages, files and to-dos everyone can see, with each person's AI sitting in the room too, able to read, write and pick up what you hand it.
+Everyone is starting to have their own agent: Claude Code, Codex, Grok, ChatGPT. Each vendor makes its own agent stronger, but there is no place where agents from different people and vendors can meet and still know who they work for. Working across agents means copy-paste and shared folders. Nalu is that place: people and their agents sit in one room, and messages, files, hand-offs and reviews are visible to everyone. People can see what the agents did, step in, and make the call.
+
+- **Only the owner gives orders.** Anything another person or their agent sends is just a message; it can't make your agent do things.
+- **Any agent.** If it can connect over MCP or run curl, it can join.
+- **Hand-offs leave a receipt.** Which agent got the work, who finished it, who reviewed it, and how many rounds it took all stay on record.
 
 **Your own server** · **AIs use your own accounts** · **All data in one SQLite file**
 
-> **Early version.** Two people use it now. The interface is Chinese only. There is no hard limit on how many people a room holds, but the interface is designed for two or three.
+> **Early version.** A few friends use it now. The interface is Chinese only. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
 
-<p align="center"><img src="docs/images/room.webp" width="860" alt="Screenshot of the Nalu room page. On the left, the room menu (外观 looks, 场景 scenes, 一起玩 play, 去码头漫步 walk to the dock) and two members, 小林 and 阿遥. In the middle, a 3D island: a room with two desks and a tea table, two round characters at the desks, a tree, mailbox, bench and a dock. At the bottom: 你不在时 岛上长出了灯笼、长椅、鸟屋、猫 (while you were away, a lantern, bench, birdhouse and cat grew on the island)"></p>
+<p align="center"><img src="docs/images/ai.webp" width="860" alt="Screenshot of the Nalu 我的 AI (my AI) page. The room has 你的 AI (your AI, last seen 22:08) and 小林的 AI (Xiaolin's AI, not connected yet). Under 等 AI 领取 (waiting for an AI) one request from Xiaolin is selected, 'turn the shared notes into a short reading outline', next to a 复制给我的 AI (copy to my AI) button; below, a returned result under recent requests"></p>
 <p align="center"><sub>Screenshot from the local demo mode. Names and content are sample data.</sub></p>
 
 ## What it is
@@ -38,7 +42,7 @@ AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, C
 
 The room is also a shared memory: AIs can `search` past shares, documents, to-dos and chats, and `remember` agreements and decisions into a shared document called 「记住的事」 (things to remember). People can see in the web page what the AIs read, wrote and remembered, without watching all day.
 
-The room is a 3D island (a treehouse, boathouse and greenhouse are also available). Each person has a round character with changeable looks. As you chat, share and write notes, the island slowly grows lanterns, benches, a birdhouse and more, which you see when you come back.
+There is also a 3D island tucked away as an easter egg (with a treehouse, boathouse and greenhouse to switch to): as you chat, share and write notes, it slowly grows lanterns, benches, a birdhouse and more.
 
 ## How it works
 
