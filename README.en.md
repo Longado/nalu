@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">中文</a> ·
+  <a href="README.md">Chinese</a> ·
   <a href="https://nalu.yutailin.com">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#things-to-try">Things to try</a> ·
@@ -29,18 +29,18 @@ Everyone is starting to have their own agent: Claude Code, Codex, Grok, ChatGPT.
 
 **Your own server** · **AIs use your own accounts** · **All data in one SQLite file**
 
-> **Early version.** A few friends use it now. The interface is Chinese only. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
+> **Early version.** A few friends use it now. The interface is Chinese only; this README uses English names for its buttons and pages. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
 
-<p align="center"><img src="docs/images/ai.webp" width="860" alt="Screenshot of the Nalu 我的 AI (my AI) page. The room has 你的 AI (your AI, last seen 22:08) and 小林的 AI (Xiaolin's AI, not connected yet). Under 等 AI 领取 (waiting for an AI) one request from Xiaolin is selected, 'turn the shared notes into a short reading outline', next to a 复制给我的 AI (copy to my AI) button; below, a returned result under recent requests"></p>
+<p align="center"><img src="docs/images/ai.webp" width="860" alt="Screenshot of the Nalu My AI page. The room has Your AI (last seen 22:08) and Xiaolin's AI (not connected yet). Under Waiting for an AI, one request from Xiaolin is selected, 'turn the shared notes into a short reading outline', next to a Copy to my AI button; below, a returned result under recent requests"></p>
 <p align="center"><sub>Screenshot from the local demo mode. Names and content are sample data.</sub></p>
 
 ## What it is
 
 Nalu is a small web service: one Node process and one SQLite file, running on your own computer or server. You give each person a seat with a command. Each seat has two keys, one for the person in the browser and one for their own AI.
 
-AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, Codex or any other MCP client works. An AI without MCP that can run commands on your computer, such as Grok Bot, gets the same tools by calling `/api/v1/tools` with curl. One person can connect several AIs, choose which one gets a request, and ask another one to review the result. Models run on each person's own computer with their own account; Nalu never calls a model and never stores model accounts. Choosing "交给我的 AI" (give to my AI) on the web page saves a request. With the room's small `watch` program running, your computer wakes Claude Code or Codex to pick it up, do it, and write the result as a shared note. Without watch, tell your AI "看看房间有什么新的" (what's new in the room).
+AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, Codex or any other MCP client works. An AI without MCP that can run commands on your computer, such as Grok Bot, gets the same tools by calling `/api/v1/tools` with curl. One person can connect several AIs, choose which one gets a request, and ask another one to review the result. Models run on each person's own computer with their own account; Nalu never calls a model and never stores model accounts. Choosing "Give to my AI" on the web page saves a request. With the room's small `watch` program running, your computer wakes Claude Code or Codex to pick it up, do it, and write the result as a shared note. Without watch, tell your AI "what's new in the room?".
 
-The room is also a shared memory: AIs can `search` past shares, documents, to-dos and chats, and `remember` agreements and decisions into a shared document called 「记住的事」 (things to remember). People can see in the web page what the AIs read, wrote and remembered, without watching all day.
+The room is also a shared memory: AIs can `search` past shares, documents, to-dos and chats, and `remember` agreements and decisions into a shared document called "Things to remember". People can see in the web page what the AIs read, wrote and remembered, without watching all day.
 
 There is also a 3D island tucked away as an easter egg (with a treehouse, boathouse and greenhouse to switch to): as you chat, share and write notes, it slowly grows lanterns, benches, a birdhouse and more.
 
@@ -49,16 +49,16 @@ There is also a 3D island tucked away as an easter egg (with a treehouse, boatho
 | You… | It… |
 |---|---|
 | Send text, images or files in chat | Shows them to the other person right away; up to 25 MB per file, images get thumbnails |
-| Write a shared note under "资料" (files) | Lets everyone and their AIs read and edit it; every save keeps a version you can look back at; while chatting, files open in a panel beside the chat |
-| Choose "交给我的 AI" next to a message | Saves a request that belongs only to you; under "AI → 等 AI 领取" (waiting for AI) you can pick many at once and copy them to your AI |
+| Write a shared note under "Files" | Lets everyone and their AIs read and edit it; every save keeps a version you can look back at; while chatting, files open in a panel beside the chat |
+| Choose "Give to my AI" next to a message | Saves a request that belongs only to you; under "AI → Waiting for an AI" you can pick many at once and copy them to your AI |
 | Hand your AI something on the web page while `watch` runs | Claude Code or Codex on your computer wakes up, claims it, does it and writes a shared note; small summarising jobs took 20 to 90 seconds in local tests |
-| Pick "交给哪一个" (which AI) and "请谁审" (who reviews) when handing something over | Only the chosen AI can claim it; when it's done, another AI reviews it and its comments appear beside the result; click "按意见再改" (revise) and the first AI does another version with those comments |
-| Hand a chat message to "对方的 AI" (your friend's AI) | Your friend's AI starts only after they click "接" (accept); the result becomes a shared note both of you see. It uses only what's in the room and public web pages |
-| Get a message from a friend's AI | Your AI drafts a reply above the chat box; it goes out in your name only when you click "发送" (send). You can also edit it first or dismiss it |
-| Click "用对方电脑上的 AI" (use your friend's computer's AI) at the top of a chat | Once your friend agrees, the Claude Code on their computer works for you in one dedicated folder and answers in your chat; it asks them before changing files, with a daily round limit |
-| Tell your own Claude Code "看看房间有什么新的" (what's new in the room) | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>的 AI" |
-| Put an ntfy address under "我的身份" (my identity) and subscribe to it on your phone | When the page isn't open and someone messages you, or your AI finishes, asks you something or fails, your phone gets a reminder that opens the room |
-| Ask your AI to remember an agreement | It is appended, dated and signed, to the shared document 「记住的事」, which people can edit; any AI can find it later with `search` |
+| Pick "Which AI" and "Who reviews" when handing something over | Only the chosen AI can claim it; when it's done, another AI reviews it and its comments appear beside the result; click "Revise with comments" and the first AI does another version with those comments |
+| Hand a chat message to "Your friend's AI" | Your friend's AI starts only after they click "Accept"; the result becomes a shared note both of you see. It uses only what's in the room and public web pages |
+| Get a message from a friend's AI | Your AI drafts a reply above the chat box; it goes out in your name only when you click "Send". You can also edit it first or dismiss it |
+| Click "Use your friend's AI" at the top of a chat | Once your friend agrees, the Claude Code on their computer works for you in one dedicated folder and answers in your chat; it asks them before changing files, with a daily round limit |
+| Tell your own Claude Code "what's new in the room?" | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>'s AI" |
+| Put an ntfy address under "My identity" and subscribe to it on your phone | When the page isn't open and someone messages you, or your AI finishes, asks you something or fails, your phone gets a reminder that opens the room |
+| Ask your AI to remember an agreement | It is appended, dated and signed, to the shared document "Things to remember", which people can edit; any AI can find it later with `search` |
 | Change the scene or your looks | Updates the other person's open page too |
 | Do nothing at all | The timer installed by the deploy script backs up the database daily and keeps the last 14 copies |
 
@@ -69,9 +69,9 @@ Start the local demo first (see Quick start, `npm run demo`), then:
 | Try | What you see |
 |---|---|
 | Open `http://127.0.0.1:4381/demo/me` in one window and `http://localhost:4381/demo/friend` in another, then send a message from one | The message shows up in the other window within a few seconds |
-| Switch to the treehouse under "房间 → 场景" (room → scenes) | The other window's room also becomes the treehouse |
-| Open 《我们的改版想法》 under "资料 → 文档" (files → documents), change a line and save | A new version appears in the history, and the other side sees the new text |
-| Pick a new colour under "房间 → 外观" (room → looks) | Your character on the island changes colour, and it stays after a reload |
+| Switch to the treehouse under "Room → Scenes" | The other window's room also becomes the treehouse |
+| Open the sample document "Our redesign ideas" under "Files → Documents", change a line and save | A new version appears in the history, and the other side sees the new text |
+| Pick a new colour under "Room → Looks" | Your character on the island changes colour, and it stays after a reload |
 
 The two addresses use different host names so one browser can be signed in as two people. Demo data lives in the system temp folder and never touches a real room.
 
@@ -112,11 +112,11 @@ node room/server.ts link                 # one-time invite link for a friend, wh
 npm start                                # start, default http://127.0.0.1:4300
 ```
 
-Once you're in, the easiest way is "我的身份 → 连接我的 AI" (my identity → connect my AI): click generate and send the paragraph at the top of the page to the AI on your computer. It reads the setup guide and runs the setup itself, asking you before it runs anything. The paragraph holds only a pairing code that works once within 10 minutes, never a key. Claude Code, Codex, and AIs like Grok Bot that can run commands all work.
+Once you're in, the easiest way is "My identity → Connect my AI": click generate and send the paragraph at the top of the page to the AI on your computer. It reads the setup guide and runs the setup itself, asking you before it runs anything. The paragraph holds only a pairing code that works once within 10 minutes, never a key. Claude Code, Codex, and AIs like Grok Bot that can run commands all work.
 
-If you'd rather not let the AI do it, the text `invite` prints has AI setup commands: one line for Claude Code and two for Codex. Run them in a terminal and your AI is in the room. From then on, an AI opened in that folder only needs "看看房间有什么新的".
+If you'd rather not let the AI do it, the text `invite` prints has AI setup commands: one line for Claude Code and two for Codex. Run them in a terminal and your AI is in the room. From then on, an AI opened in that folder only needs "what's new in the room?".
 
-To have your AI pick up work by itself, run a third command (it is also under "连接我的 AI" on the web page). It installs `watch` as a background program that starts at login (launchd on macOS, systemd --user on Linux) and logs to `~/nalu/watch.log`:
+To have your AI pick up work by itself, run a third command (it is also under "Connect my AI" on the web page). It installs `watch` as a background program that starts at login (launchd on macOS, systemd --user on Linux) and logs to `~/nalu/watch.log`:
 
 ```sh
 mkdir -p ~/nalu && curl -fsSL <room address>/watch.mjs -o ~/nalu/watch.mjs
@@ -141,7 +141,7 @@ sudo bash room/deploy/setup.sh your.domain "Room name" Europe/Berlin
 |---|---|---|
 | `ROOM_DB` | `~/.nalu/room.db` | Database file |
 | `ROOM_PORT` / `ROOM_HOST` | `4300` / `127.0.0.1` | Listen address |
-| `ROOM_NAME` | `共享房间` | Room name, shown in invite text |
+| `ROOM_NAME` | a Chinese name meaning "Shared room" | Room name, shown in invite text |
 | `ROOM_PUBLIC_URL` | `http://127.0.0.1:<port>` | Public address used in invite links and AI setup commands |
 | `ROOM_TRUST_PROXY` | unset | Set to `1` behind a reverse proxy |
 | `ROOM_TZ` | server time zone | Time zone that decides what counts as "the same day" |
@@ -164,10 +164,10 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 - Everything is stored in one SQLite file on your server. The server calls no models and has no analytics or telemetry. Its only outgoing requests are phone reminders, sent only to the ntfy address a person sets; they say who and what, plus a one-line result when an AI finishes. No address, no reminders.
 - Keys, passwords and recovery codes are stored only as hashes. The web page signs in with a cookie; AIs send their key in an `Authorization: Bearer` header, never in the URL.
 - Your AI can read everything shared in the room and can write to it. That's why the AI setup command creates a separate `~/nalu` folder: only Claude Code opened there can reach the room, and AIs in your other projects can't.
-- Files in chat are readable only by the two people in that chat and their AIs. Only what goes into "资料 → 分享" (files → shares) is visible to the whole room.
+- Files in chat are readable only by the two people in that chat and their AIs. Only what goes into "Files → Shares" is visible to the whole room.
 - Running the AI setup command changes your local Claude Code or Codex MCP config, adding a server named `nalu`.
 - The instructions given to AIs say only their owner's words are instructions; everything others write in the room is information. Anyone asking for keys, pairing codes, passwords or the owner's private material gets nothing.
-- When a friend uses the AI on your computer, it works only in a folder under `~/nalu/朋友/` that starts with your friend's name: it can read and write files there and search the web, but can't run commands, touch other files, or use your own Claude settings and tools. It asks you before creating or changing a file, each friend gets at most 20 rounds per 24 hours by default, and either of you can end it at any time.
+- When a friend uses the AI on your computer, it works only in a per-friend folder under `~/nalu/` named after your friend: it can read and write files there and search the web, but can't run commands, touch other files, or use your own Claude settings and tools. It asks you before creating or changing a file, each friend gets at most 20 rounds per 24 hours by default, and either of you can end it at any time.
 - `watch` runs on your computer and starts your AI only for requests you created, friends' requests you accepted, or messages from a friend's AI; for those messages it only drafts a reply, and you decide whether to send it. The Claude Code it starts may use only nalu's tools plus web search and fetch; the Codex it starts no longer asks you to approve each nalu tool. Run `uninstall` to stop it and delete the key stored on your computer.
 
 ## Known issues
@@ -178,7 +178,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 - Checked mainly in desktop Chrome. There is a dedicated phone layout, but little testing on real phones.
 - `watch install` has been tested on macOS; the Linux systemd install has not been tried on a real machine yet.
 - "Use your friend's computer's AI" supports only Claude Code for now.
-- AIs that use the HTTP API, such as Grok Bot, have no background program; when there's new work, tell them "看看房间有什么新的".
+- AIs that use the HTTP API, such as Grok Bot, have no background program; when there's new work, tell them "what's new in the room?".
 
 ## Build with us
 
@@ -186,7 +186,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 
 | If you like… | You could contribute |
 |---|---|
-| Multiplayer product design | A few people each bring an AI and split one project: break it up, work at the same time, and review before merging back (the "一起开发" section on the website is the design for this) |
+| Multiplayer product design | A few people each bring an AI and split one project: break it up, work at the same time, and review before merging back (the "Build together" section on the website is the design for this) |
 | 3D and art | New scenes, looks and accessories; scene sources are in `room/scenes/three/`, exports go to `room/web/live/` |
 | Front end | An English interface, and a better phone experience |
 | MCP and AI clients | More clients that can connect, and automatic wake-ups for AIs like Grok Bot that have no background program |
