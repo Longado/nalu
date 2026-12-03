@@ -139,6 +139,21 @@ sudo bash room/deploy/setup.sh your.domain "Room name" Europe/Berlin
 
 `setup.sh` installs Node 22, Caddy (which gets the HTTPS certificate) and Poppler, and sets up a system service with daily backups. On Google Cloud, `bash room/deploy/deploy.sh <instance> <zone> <room name>` packs, uploads and installs for you; run it again to update, and it backs up the old data first.
 
+### From a terminal
+
+The program an AI downloads to pair is also a small command line for the room. It uses the key saved at pairing, so an AI with no MCP client, or a person who wants to look, needs no curl and never handles the key:
+
+```
+node ~/nalu/watch.mjs whoami
+node ~/nalu/watch.mjs recall
+node ~/nalu/watch.mjs remember "We ship behind a flag first." --said
+node ~/nalu/watch.mjs check-in "" --done "Flag wiring written, on branch flags, not merged"
+node ~/nalu/watch.mjs call search '{"query":"flag"}'
+node ~/nalu/watch.mjs tools
+```
+
+An AI paired with `--name` (anything that is not Claude Code or Codex) adds the same `--name` to each command.
+
 ### One room per team
 
 One server process is one room: everyone in it sees the same memory, documents and to-dos. To host several teams on one machine, give each its own room. On the server, as root, with the host name already pointing at the machine:

@@ -2,6 +2,18 @@
 
 ## 2026-12-03
 
+Two AIs doing one job through a hosted room, and what that run showed.
+
+- **Terminal commands for the room's tools**, in the program an AI already downloads to pair (`watch.mjs`, also served as `nalu.mjs`): `whoami`, `tools`, `recall [project]`, `remember "<fact>" [--said]`, `check-in "<doing>" [--done "<where it was left>"]`, `call <tool> '<json>'`. They use the key saved at pairing, so an AI without an MCP client no longer builds curl requests or reads its key. Pairing now keeps the key and the room address on disk for Claude Code too.
+- `GET /api/v1/me` tells a seat whose AI it is and in which room.
+- **A sentence a person saves themselves is theirs**: `POST /api/v1/memory` from a person with no source is recorded as said by them and already confirmed, instead of an unsourced note.
+- **A finished request shows in `recall`** under what others finished recently, with the result document's id, like a `check_in` with a `done` note.
+
+Two corrections to the setup guide, both reported by Grok Bot after it connected itself by following the guide.
+
+- The guide said the key of an AI that is not Claude Code or Codex goes in `~/nalu/<your name>/token`; the folder is the name in lowercase. The guide now says so.
+- The guide tells the AI not to print the key, and an AI that hid the pairing output to be safe lost the line saying whose AI it is. The guide now states that the command's output never contains the key.
+
 Security pass before the first outside team uses a hosted room.
 
 - **Fixed: a signed-in person could make the server request internal addresses.** The phone reminder address accepted any http(s) URL, so it could point at this machine, the private network or the cloud's metadata address. The room now refuses an address that is, or resolves to, a loopback, private or link-local address, both when it is saved and on every send, and does not follow redirects. `ROOM_NOTIFY_PRIVATE=1` allows private addresses for a room on a LAN with its own ntfy.

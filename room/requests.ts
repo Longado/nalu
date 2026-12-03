@@ -355,6 +355,8 @@ export class RequestStore {
         const title = text(input.title, 120, '标题'), body = text(input.body, 50000, '笔记正文'), summary = text(input.summary, 500, '摘要');
         const sources = this.resultSources(row, input.sources);
         const doc = this.room.createDoc(actor.id, { title, body });
+        // So that whoever starts work next sees it in recall, the same as a check_in with a done note.
+        this.room.logWork(actor.id, `Finished a request: "${title}", shared document [${doc.id}]. Summary: ${summary}`);
         result = this.change(actor, row, 'completed', { status: 'done', result_doc_id: doc.id, result_version: doc.n, result_summary: summary, result_sources_json: JSON.stringify(sources), finished_at: this.stamp(), ...(row.review_ai_seat_id ? { review_state: 'waiting', review_verdict: null, review_text: null } : {}) }, { resultDocId: doc.id, resultVersion: doc.n });
       }
       this.room.db.exec('COMMIT');

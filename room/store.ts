@@ -881,12 +881,15 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const ended = done?.trim() ? clean(done, LIMITS.note, '做完了什么', true) : null;
     const at = this.stamp(), before = this.seat(seatId)?.doing ?? null;
     const log = ended ?? (before && before !== text ? before : null);
-    if (log) {
-      this.db.prepare('INSERT INTO work_log (id, seat_id, text, at) VALUES (?, ?, ?, ?)').run(shortId(), seatId, log, at);
-      this.db.prepare('DELETE FROM work_log WHERE seat_id = ? AND id NOT IN (SELECT id FROM work_log WHERE seat_id = ? ORDER BY at DESC, rowid DESC LIMIT 50)').run(seatId, seatId);
-    }
+    if (log) this.logWork(seatId, log);
     this.db.prepare('UPDATE seats SET doing = ?, doing_at = ?, last_seen = ? WHERE id = ?').run(text, text ? at : null, at, seatId);
     return this.seat(seatId)!;
+  }
+
+  /** One line in a seat's log of finished work, which recall shows to everyone else for three days. */
+  logWork(seatId: string, text: string): void {
+    this.db.prepare('INSERT INTO work_log (id, seat_id, text, at) VALUES (?, ?, ?, ?)').run(shortId(), seatId, text.slice(0, LIMITS.note), this.stamp());
+    this.db.prepare('DELETE FROM work_log WHERE seat_id = ? AND id NOT IN (SELECT id FROM work_log WHERE seat_id = ? ORDER BY at DESC, rowid DESC LIMIT 50)').run(seatId, seatId);
   }
 
   // ---------- 角色互动 ----------
@@ -1164,7 +1167,9 @@ ALTER TABLE seats_next RENAME TO seats;`);
     // A person's own word is its own kind of backing: it is not checked against a text, a person confirms it.
     if (opts.saidByOwner && opts.source) throw new InputError('主人亲口说的事不用再带 source；出自房间里的文档、分享或消息时才带 source 和 quote');
     const saidBy = opts.saidByOwner && seat ? seat.owner : null;
-    let claimId: string | undefined, sourceNote = saidBy ? `, said by ${seat!.displayName ?? saidBy}` : '', claimRow: (string | number | null)[] | null = null;
+    // When the person writes it down themselves, the signature already says whose word it is.
+    const own = Boolean(saidBy) && seat!.kind === 'human';
+    let claimId: string | undefined, sourceNote = saidBy && !own ? `, said by ${seat!.displayName ?? saidBy}` : '', claimRow: (string | number | null)[] | null = null;
     if (opts.source || opts.expiresAt || saidBy) {
       const expiresAt = opts.expiresAt ? this.expiry(opts.expiresAt) : null;
       let n: number | null = null, quote: string | null = null;
@@ -1199,6 +1204,8 @@ ALTER TABLE seats_next RENAME TO seats;`);
     // Only after the line is saved: a save that fails (memory full, version conflict) must not leave a claim behind.
     // Each claim has its line in the memory doc, so the doc's size limit also bounds how many claims there can be.
     if (claimRow) this.db.prepare('INSERT INTO claims (id, project_id, fact, source_kind, source_id, source_n, quote, created_by, created_at, expires_at, said_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...claimRow);
+    // Nobody needs to confirm that a person said what they typed in themselves.
+    if (claimId && own) this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE id = ?').run(seatId, this.stamp(), claimId);
     return claimId ? { ...doc, claimId } : doc;
   }
 
