@@ -17,8 +17,8 @@ export function unsupportedNumbers(fact: string, quote: string, context = ''): s
   return [...new Set(numbers(fact).filter(n => !have.has(n)))];
 }
 
-export type ClaimSourceKind = 'doc' | 'share' | 'message';
-export const SOURCE_LABEL: Record<ClaimSourceKind, string> = { doc: '文档', share: '分享', message: '频道消息' };
+export type ClaimSourceKind = 'doc' | 'share' | 'message' | 'whisper';
+export const SOURCE_LABEL: Record<ClaimSourceKind, string> = { doc: '文档', share: '分享', message: '频道消息', whisper: '悄悄话' };
 
 export type ClaimProblem =
   | { code: 'source_gone' }

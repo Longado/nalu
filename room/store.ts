@@ -45,7 +45,7 @@ export interface CharacterReaction { owner: string; from: string; level: number;
 export const MEMORY_DOC = '记住的事';
 /** A line of that doc ends with the id of its claim, when it has one. */
 const MEMORY_LINE_ID = /\[([\w-]{8})\]\s*$/;
-const SOURCE_NAME = { doc: 'document', share: 'post', message: 'channel message' } as const;
+const SOURCE_NAME = { doc: 'document', share: 'post', message: 'channel message', whisper: 'direct message' } as const;
 /** A reply the person's own AI wrote for them. Nothing is sent until the person sends it. */
 /** A friend (guest) talking to the AI on the host's own computer, after the host said yes. */
 export interface RemoteTurn { id: string; kind: 'guest' | 'ai' | 'error'; body: string; createdAt: string }
@@ -198,7 +198,7 @@ CREATE TABLE IF NOT EXISTS remote_approvals (
 );
 CREATE TABLE IF NOT EXISTS claims (
   id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), fact TEXT NOT NULL,
-  source_kind TEXT CHECK (source_kind IN ('doc','share','message')), source_id TEXT, source_n INTEGER, quote TEXT,
+  source_kind TEXT CHECK (source_kind IN ('doc','share','message','whisper')), source_id TEXT, source_n INTEGER, quote TEXT,
   created_by TEXT NOT NULL REFERENCES seats(id), created_at TEXT NOT NULL, expires_at TEXT,
   endorsed_by TEXT REFERENCES seats(id), endorsed_at TEXT, said_by TEXT
 );
@@ -352,6 +352,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
     this.migrateRequestAcceptance();
     this.migratePinnedAi();
     this.migrateRequestReview();
+    this.migrateReviewAcceptance();
     this.migrateInvites();
     const seatColumns = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
     if (!seatColumns.some(c => c.name === 'display_name')) this.db.exec('ALTER TABLE seats ADD COLUMN display_name TEXT');
@@ -362,6 +363,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
     if (!seatColumns.some(c => c.name === 'avatar')) this.db.exec('ALTER TABLE seats ADD COLUMN avatar TEXT');
     // When a seat first called the room; the funnel counts an AI as connected from here (room/funnel.ts).
     if (!seatColumns.some(c => c.name === 'first_seen')) this.db.exec('ALTER TABLE seats ADD COLUMN first_seen TEXT');
+    this.migrateClaimSources();
     const claimColumns = this.db.prepare('PRAGMA table_info(claims)').all() as { name: string }[];
     if (!claimColumns.some(c => c.name === 'said_by')) this.db.exec('ALTER TABLE claims ADD COLUMN said_by TEXT');
     const docColumns = this.db.prepare('PRAGMA table_info(docs)').all() as { name: string }[];
@@ -409,6 +411,29 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string }[];
     if (!columns.length || columns.some(c => c.name === 'review_ai_seat_id')) return;
     this.db.exec('ALTER TABLE agent_requests ADD COLUMN review_ai_seat_id TEXT REFERENCES seats(id); ALTER TABLE agent_requests ADD COLUMN review_state TEXT; ALTER TABLE agent_requests ADD COLUMN review_verdict TEXT; ALTER TABLE agent_requests ADD COLUMN review_text TEXT');
+  }
+  /** A direct message became a kind of source: the table's check on source_kind has to allow it, and SQLite can only
+   * change a check by rebuilding the table. Every column is copied by name, so later additions come along. */
+  private migrateClaimSources() {
+    const made = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='claims'").get() as { sql: string } | undefined;
+    if (!made || made.sql.includes("'whisper'")) return;
+    const names = (this.db.prepare('PRAGMA table_info(claims)').all() as { name: string }[]).map(c => `"${c.name}"`).join(',');
+    const next = made.sql.replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?claims"?/i, 'CREATE TABLE claims_next').replace("('doc','share','message')", "('doc','share','message','whisper')");
+    if (next === made.sql || !next.includes("'whisper'")) throw new Error('claims table has an unexpected shape; not migrating it');
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec(next);
+      this.db.exec(`INSERT INTO claims_next (rowid,${names}) SELECT rowid,${names} FROM claims ORDER BY rowid`);
+      this.db.exec('DROP TABLE claims; ALTER TABLE claims_next RENAME TO claims');
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  /** A reviewer can be another person's AI, who has to agree first. Reviews set up before this were all by the requester's own AI. */
+  private migrateReviewAcceptance() {
+    const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string }[];
+    if (!columns.length || columns.some(c => c.name === 'review_accepted_at')) return;
+    this.db.exec('ALTER TABLE agent_requests ADD COLUMN review_accepted_at TEXT; UPDATE agent_requests SET review_accepted_at = created_at WHERE review_ai_seat_id IS NOT NULL');
   }
 
   private migrateOptionalRequestInput() {
@@ -1155,6 +1180,12 @@ ALTER TABLE seats_next RENAME TO seats;`);
   private sourceText(kind: ClaimSourceKind, id: string): { text: string; context: string; n: number | null } | null {
     if (kind === 'doc') { const d = this.doc(id); return d ? { text: `${d.title}\n${d.body}`, context: d.title, n: d.latest } : null; }
     if (kind === 'share') { const it = this.item(id)?.item; return it ? { text: `${it.title}\n${it.body}`, context: it.title, n: null } : null; }
+    if (kind === 'whisper') {
+      // A direct message is private to two people. Saving a sentence from it shares that sentence with the room, so only
+      // one of the two sides (or their AI) may do it: remember checks that; here the text is only read to verify the quote.
+      const w = this.db.prepare('SELECT body FROM whispers WHERE id = ?').get(id) as Row | undefined;
+      return w ? { text: String(w.body), context: '', n: null } : null;
+    }
     const m = this.db.prepare('SELECT body FROM channel_messages WHERE id = ?').get(id) as Row | undefined;
     return m ? { text: String(m.body), context: '', n: null } : null;
   }
@@ -1166,6 +1197,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
     if (opts.quote !== undefined && !opts.source) throw new InputError('引用原话时要说明出自哪里（source）');
     // A person's own word is its own kind of backing: it is not checked against a text, a person confirms it.
     if (opts.saidByOwner && opts.source) throw new InputError('主人亲口说的事不用再带 source；出自房间里的文档、分享或消息时才带 source 和 quote');
+    let whisperBy: Seat | null = null;
     const saidBy = opts.saidByOwner && seat ? seat.owner : null;
     // When the person writes it down themselves, the signature already says whose word it is.
     const own = Boolean(saidBy) && seat!.kind === 'human';
@@ -1174,17 +1206,23 @@ ALTER TABLE seats_next RENAME TO seats;`);
       const expiresAt = opts.expiresAt ? this.expiry(opts.expiresAt) : null;
       let n: number | null = null, quote: string | null = null;
       if (opts.source) {
-        const found = this.sourceText(opts.source.kind, opts.source.id);
+        let found = this.sourceText(opts.source.kind, opts.source.id);
+        if (opts.source.kind === 'whisper' && found) {
+          const w = this.db.prepare('SELECT from_owner, to_owner, seat_id FROM whispers WHERE id = ?').get(opts.source.id) as Row;
+          if (!seat || ![w.from_owner, w.to_owner].includes(seat.owner)) found = null; // not theirs to share; same answer as a message that does not exist
+          // What a person wrote themselves is their word: the entry says who said it, and anyone in the room can confirm it.
+          else { const author = this.seat(String(w.seat_id)); if (author?.kind === 'human') whisperBy = author; }
+        }
         if (!found) throw new InputError(`没有编号为 ${opts.source.id} 的${SOURCE_LABEL[opts.source.kind]}`);
         quote = clean(opts.quote ?? '', LIMITS.note, '引用的原话', true);
         if (!quoteFound(found.text, quote)) throw new InputError(`这句原话在${SOURCE_LABEL[opts.source.kind]} ${opts.source.id} 里找不到，请照原文一字不差地引用`);
         const extra = unsupportedNumbers(line, quote, found.context);
         if (extra.length) throw new InputError(`要记住的话里有引用里没有的数字：${extra.join('、')}。把数字所在的原话一起引用，或者去掉数字`);
         n = found.n;
-        sourceNote = `, from ${SOURCE_NAME[opts.source.kind]} ${opts.source.id}${n ? ` v${n}` : ''}`;
+        sourceNote = `${whisperBy ? `, said by ${whisperBy.displayName ?? whisperBy.owner}` : ''}, from ${SOURCE_NAME[opts.source.kind]} ${opts.source.id}${n ? ` v${n}` : ''}`;
       }
       claimId = shortId();
-      claimRow = [claimId, projectId, line, opts.source?.kind ?? null, opts.source?.id ?? null, n, quote, seatId, this.stamp(), expiresAt, saidBy];
+      claimRow = [claimId, projectId, line, opts.source?.kind ?? null, opts.source?.id ?? null, n, quote, seatId, this.stamp(), expiresAt, saidBy ?? whisperBy?.owner ?? null];
       if (expiresAt) sourceNote += `, expires ${expiresAt.slice(0, 10)}`;
     }
     // One line per fact, in a form that reads the same on a Chinese or an English page: who wrote it, then what backs it.

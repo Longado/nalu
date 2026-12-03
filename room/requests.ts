@@ -22,14 +22,15 @@ export class RequestError extends Error {
   constructor(status: number, code: RequestErrorCode, message: string) { super(message); this.status = status; this.code = code; }
 }
 
-export type RequestEventKind = 'created' | 'accepted' | 'declined' | 'claimed' | 'progress' | 'failed' | 'retried' | 'withdrawn' | 'abandoned' | 'completed' | 'question' | 'input_reply' | 'resume' | 'cancel_request' | 'cancel_ack' | 'reviewed' | 'revise';
+export type RequestEventKind = 'created' | 'accepted' | 'declined' | 'claimed' | 'progress' | 'failed' | 'retried' | 'withdrawn' | 'abandoned' | 'completed' | 'question' | 'input_reply' | 'resume' | 'cancel_request' | 'cancel_ack' | 'reviewed' | 'revise' | 'review_accepted' | 'review_declined';
 export interface RequestEvent {
   kind: RequestEventKind; attempt: number; actorId: string; at: string; operationId?: string;
   message?: string; question?: string; answer?: string; resultDocId?: string; resultVersion?: number; verdict?: ReviewVerdict;
 }
 export type ReviewVerdict = 'ok' | 'changes';
 /** waiting: the result is in and the review AI has not looked yet; done: it has. */
-export interface RequestReview { aiSeatId: string; state: 'waiting' | 'done' | null; verdict: ReviewVerdict | null; text: string | null }
+/** owner: whose AI reviews; acceptedAt: null while that person has not agreed yet (always set for the requester's own AI). */
+export interface RequestReview { aiSeatId: string; owner: string | null; acceptedAt: string | null; state: 'waiting' | 'done' | null; verdict: ReviewVerdict | null; text: string | null }
 export interface ReviewInput { attempt: number; verdict: ReviewVerdict; comments: string }
 type StoredEvent = RequestEvent & { fingerprint?: string };
 export interface RequestInputSnapshot { name: string; mime: string; size: number; sha256: string }
@@ -47,13 +48,15 @@ export interface AgentRequest {
 }
 /** target 'peer' hands the work to the AI of the other person in the source conversation; it waits until that person accepts. */
 /** aiSeatId names one exact AI of that person: only it sees and claims the request. Left out, any of their AIs may. */
-/** reviewAiSeatId: another of the creator's own AIs that reads the result and says whether it holds up. */
+/** reviewAiSeatId: an AI other than the one doing the work, that reads the result and says whether it holds up.
+ * It can be another person's AI; then that person has to agree before their AI sees anything. */
 export interface CreateInput { clientRequestId: string; sourceWhisperId: string; inputShareId?: string | null; instruction: string; outputScope: 'room_new_doc'; target?: 'mine' | 'peer'; aiSeatId?: string | null; reviewAiSeatId?: string | null }
 export interface DeclineInput extends AttemptInput { reason?: string }
 export interface ClaimInput { expectedAttempt: number; claimId: string; clientLabel: string }
 export interface ClaimRef { attempt: number; claimId: string }
 export interface ReportInput extends ClaimRef { operationId: string; kind: 'progress' | 'failed'; message: string; stage?: 'read' | 'process' | 'publish' | 'client' }
-export interface CompleteInput extends ClaimRef { title: string; body: string; summary: string; sources: RequestSource[] }
+/** docId: save the result as a new version of this shared document instead of a new one. */
+export interface CompleteInput extends ClaimRef { title: string; body: string; summary: string; sources: RequestSource[]; docId?: string | null }
 export interface AttemptInput { expectedAttempt: number }
 export interface AskInput extends ClaimRef { operationId: string; question: string }
 export interface AnswerInput extends AttemptInput { operationId: string; answer: string }
@@ -100,11 +103,13 @@ export class RequestStore {
   private human(owner: string) { return this.room.seats().find(seat => seat.kind === 'human' && seat.owner === owner); }
   private nameOf(owner: string) { return this.human(owner)?.displayName ?? owner; }
   private reviewer(actor: Seat, row: Row) { return actor.kind === 'ai' && row.review_ai_seat_id === actor.id; }
+  private reviewOwner(row: Row) { return row.review_ai_seat_id ? this.room.seat(String(row.review_ai_seat_id))?.owner ?? null : null; }
   private visible(actor: Seat, row: Row) {
     // A friend's AI sees the request only after the friend accepts it. The review AI sees it once there is a result to read.
-    if (actor.kind === 'ai') return (this.ownersAi(actor, row) && row.accepted_at !== null) || (this.reviewer(actor, row) && row.review_state !== null);
+    // A reviewer that belongs to someone else also waits for that person to agree.
+    if (actor.kind === 'ai') return (this.ownersAi(actor, row) && row.accepted_at !== null) || (this.reviewer(actor, row) && row.review_state !== null && row.review_accepted_at !== null);
     const source = this.source(row);
-    return source.from === actor.owner || source.to === actor.owner;
+    return source.from === actor.owner || source.to === actor.owner || this.reviewOwner(row) === actor.owner;
   }
   private readable(actor: Seat, id: string) {
     const row = this.row(id);
@@ -137,7 +142,7 @@ export class RequestStore {
       resultSummary: row.result_summary as string | null, resultSources: row.result_sources_json ? decode<RequestSource[]>(row.result_sources_json) : [],
       history: this.events(row).map(({ fingerprint: _fingerprint, ...event }) => event),
       createdAt: String(row.created_at), updatedAt: String(row.updated_at), claimedAt: row.claimed_at as string | null, finishedAt: row.finished_at as string | null,
-      review: row.review_ai_seat_id ? { aiSeatId: String(row.review_ai_seat_id), state: (row.review_state as 'waiting' | 'done' | null) ?? null, verdict: (row.review_verdict as ReviewVerdict | null) ?? null, text: (row.review_text as string | null) ?? null } : null,
+      review: row.review_ai_seat_id ? { aiSeatId: String(row.review_ai_seat_id), owner: this.reviewOwner(row), acceptedAt: (row.review_accepted_at as string | null) ?? null, state: (row.review_state as 'waiting' | 'done' | null) ?? null, verdict: (row.review_verdict as ReviewVerdict | null) ?? null, text: (row.review_text as string | null) ?? null } : null,
     };
   }
   private event(actor: Seat, row: Row, kind: RequestEventKind, details: Partial<StoredEvent> = {}): StoredEvent {
@@ -182,9 +187,11 @@ export class RequestStore {
     if (pinned !== null && !target) bad(`这个 AI 不是${targetOwner === actor.owner ? '你' : this.nameOf(targetOwner)}名下还连着的 AI`);
     const reviewAi = input.reviewAiSeatId ?? null;
     if (reviewAi !== null) {
-      if (!this.room.aiSeats(actor.owner).some(seat => seat.id === reviewAi)) bad('审阅的 AI 要是你名下还连着的 AI');
+      const reviewSeat = this.room.seat(reviewAi);
+      if (!reviewSeat || reviewSeat.kind !== 'ai' || !this.room.aiSeats(reviewSeat.owner).some(seat => seat.id === reviewAi)) bad('审阅的 AI 要是房间里还连着的 AI');
+      if (target?.id === reviewAi) bad('做的 AI 和审阅的 AI 要是两个');
       if (pinned === reviewAi) bad('做的 AI 和审阅的 AI 要是两个');
-      if (pinned === null && targetOwner === actor.owner && this.room.aiSeats(actor.owner).length < 2) bad('你只连了一个 AI，没有别的 AI 来审');
+      if (pinned === null && targetOwner === actor.owner && reviewSeat.owner === actor.owner && this.room.aiSeats(actor.owner).length < 2) bad('你只连了一个 AI，没有别的 AI 来审');
     }
     if (!target) bad(targetOwner === actor.owner ? '请先在AI页面建立自己的AI接入' : `${this.nameOf(targetOwner)}还没连接 AI，先交给你自己的 AI，或请对方连上再交`);
     let snapshot: RequestInputSnapshot | null = null;
@@ -196,8 +203,8 @@ export class RequestStore {
     const id = randomUUID(), at = this.stamp();
     const event: RequestEvent = { kind: 'created', attempt: 1, actorId: actor.id, at };
     const ownAi = targetOwner === actor.owner;
-    this.room.db.prepare(`INSERT INTO agent_requests (id,created_by,client_request_id,target_ai_seat_id,pinned_ai,review_ai_seat_id,source_whisper_id,source_snapshot_json,input_share_id,input_snapshot_json,instruction,output_scope,status,history_json,created_at,updated_at,accepted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)`)
-      .run(id, actor.id, input.clientRequestId, target.id, pinned === null ? 0 : 1, reviewAi, source.id, JSON.stringify(source), inputShareId, JSON.stringify(snapshot), instruction, input.outputScope, JSON.stringify([event]), at, at, ownAi ? at : null);
+    this.room.db.prepare(`INSERT INTO agent_requests (id,created_by,client_request_id,target_ai_seat_id,pinned_ai,review_ai_seat_id,source_whisper_id,source_snapshot_json,input_share_id,input_snapshot_json,instruction,output_scope,status,history_json,created_at,updated_at,accepted_at,review_accepted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,?)`)
+      .run(id, actor.id, input.clientRequestId, target.id, pinned === null ? 0 : 1, reviewAi, source.id, JSON.stringify(source), inputShareId, JSON.stringify(snapshot), instruction, input.outputScope, JSON.stringify([event]), at, at, ownAi ? at : null, reviewAi !== null && this.room.seat(reviewAi)!.owner === actor.owner ? at : null);
     const friend = this.human(targetOwner);
     if (!ownAi && friend) this.room.notifier?.({ seatId: friend.id, kind: 'request', title: `${this.nameOf(actor.owner)}想请你的 AI 帮忙`, body: `「${instruction}」`.slice(0, 120) + '\n打开房间选接或不接' });
     return this.out(actor, this.row(id)!);
@@ -230,8 +237,8 @@ export class RequestStore {
   page(actor: Seat, filter: RequestPageFilter = {}): RequestPage {
     const clauses: string[] = [], values: (string | number)[] = [];
     if (actor.kind === 'ai') {
-      if (filter.toReview) { clauses.push("review_ai_seat_id=? AND review_state='waiting'"); values.push(actor.id); }
-      else { clauses.push("((target_ai_seat_id IN (SELECT id FROM seats WHERE owner=? AND kind='ai') AND accepted_at IS NOT NULL AND (pinned_ai=1 AND target_ai_seat_id=? OR pinned_ai=0 AND review_ai_seat_id IS NOT ?)) OR (review_ai_seat_id=? AND review_state IS NOT NULL))"); values.push(actor.owner, actor.id, actor.id, actor.id); }
+      if (filter.toReview) { clauses.push("review_ai_seat_id=? AND review_state='waiting' AND review_accepted_at IS NOT NULL"); values.push(actor.id); }
+      else { clauses.push("((target_ai_seat_id IN (SELECT id FROM seats WHERE owner=? AND kind='ai') AND accepted_at IS NOT NULL AND (pinned_ai=1 AND target_ai_seat_id=? OR pinned_ai=0 AND review_ai_seat_id IS NOT ?)) OR (review_ai_seat_id=? AND review_state IS NOT NULL AND review_accepted_at IS NOT NULL))"); values.push(actor.owner, actor.id, actor.id, actor.id); }
     } else {
       clauses.push("(json_extract(source_snapshot_json,'$.from')=? OR json_extract(source_snapshot_json,'$.to')=?)");
       values.push(actor.owner, actor.owner);
@@ -354,7 +361,21 @@ export class RequestStore {
         if (row.status !== 'working') conflict('只有正在处理的请求可以发布结果');
         const title = text(input.title, 120, '标题'), body = text(input.body, 50000, '笔记正文'), summary = text(input.summary, 500, '摘要');
         const sources = this.resultSources(row, input.sources);
-        const doc = this.room.createDoc(actor.id, { title, body });
+        // A later attempt, or a request to update a document, continues that document: its earlier versions stay readable.
+        const continued = input.docId ?? (row.result_doc_id as string | null);
+        const earlier = continued ? this.room.doc(continued) : null;
+        if (input.docId && !earlier) bad(`没有编号为 ${input.docId} 的文档`);
+        // Two documents with one title is how an "update" goes wrong: the AI writes the new text as a fresh document and the
+        // room ends up with both. Refuse, and say exactly how to continue the existing one.
+        const twin = earlier ? null : this.room.docs().find(d => d.title === title);
+        if (twin) bad(`A shared document titled "${title}" already exists [${twin.id}]. To update it, call complete_request again with doc_id=${twin.id}: your text becomes its next version and the earlier versions stay readable. To write a separate document, use a different title.`);
+        const saved = earlier ? this.room.saveDoc(actor.id, earlier.id, { title, body, base: earlier.latest }) : this.room.createDoc(actor.id, { title, body });
+        const doc = { id: saved.id, n: saved.latest };
+        const reviewOwner = this.reviewOwner(row);
+        if (reviewOwner && row.review_accepted_at === null) {
+          const asked = this.human(reviewOwner);
+          if (asked) this.room.notifier?.({ seatId: asked.id, kind: 'request', title: `${this.nameOf(this.room.seat(String(row.created_by))!.owner)}想请你的 AI 审一份结果`, body: title.slice(0, 120) });
+        }
         // So that whoever starts work next sees it in recall, the same as a check_in with a done note.
         this.room.logWork(actor.id, `Finished a request: "${title}", shared document [${doc.id}]. Summary: ${summary}`);
         result = this.change(actor, row, 'completed', { status: 'done', result_doc_id: doc.id, result_version: doc.n, result_summary: summary, result_sources_json: JSON.stringify(sources), finished_at: this.stamp(), ...(row.review_ai_seat_id ? { review_state: 'waiting', review_verdict: null, review_text: null } : {}) }, { resultDocId: doc.id, resultVersion: doc.n });
@@ -399,7 +420,30 @@ export class RequestStore {
       conflict('这次结果已经审过了');
     }
     if (row.status !== 'done' || row.review_state !== 'waiting') conflict('还没有可以审的结果');
+    if (row.review_accepted_at === null) conflict('你的主人还没同意审这项请求');
     return this.change(actor, row, 'reviewed', { review_state: 'done', review_verdict: input.verdict, review_text: comments }, { verdict: input.verdict, message: comments });
+  }
+  /** Someone asked for another person's AI as the reviewer: that person says yes or no. Until then their AI sees nothing. */
+  private reviewAsked(actor: Seat, id: string): Row {
+    const row = this.readable(actor, id);
+    if (actor.kind !== 'human' || this.reviewOwner(row) !== actor.owner) throw new RequestError(403, 'FORBIDDEN', '只有被请来审的人能决定审不审');
+    if (row.review_accepted_at !== null) conflict('这次审阅已经答应过了');
+    if (['cancelled', 'failed'].includes(String(row.status))) conflict('这件事已经结束');
+    return row;
+  }
+  acceptReview(actor: Seat, id: string): AgentRequest {
+    const row = this.reviewAsked(actor, id);
+    const result = this.change(actor, row, 'review_accepted', { review_accepted_at: this.stamp() });
+    this.room.notifier?.({ seatId: String(row.created_by), kind: 'request', title: `${this.nameOf(actor.owner)}同意让 AI 来审`, body: `「${row.instruction}」`.slice(0, 120) });
+    return result;
+  }
+  /** Declining leaves the result as it is, without a review. */
+  declineReview(actor: Seat, id: string, input: { reason?: string }): AgentRequest {
+    const row = this.reviewAsked(actor, id);
+    const reason = input.reason?.trim() ? text(input.reason, 500, '原因') : undefined;
+    const result = this.change(actor, row, 'review_declined', { review_ai_seat_id: null, review_state: null, review_verdict: null, review_text: null }, reason ? { message: reason } : {});
+    this.room.notifier?.({ seatId: String(row.created_by), kind: 'request', title: `${this.nameOf(actor.owner)}的 AI 不审这一份`, body: reason ?? `「${row.instruction}」`.slice(0, 120) });
+    return result;
   }
   /** The person sends the work back with the review comments; the next attempt starts from them and gets reviewed again. */
   revise(actor: Seat, id: string, input: AttemptInput & { note?: string }): AgentRequest {
