@@ -299,6 +299,15 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
     try { return fn(a); } catch (e) { if (e instanceof InputError) return problem(e.message); throw e; }
   };
   const nameOf = (seatId: string) => { const s = room.seat(seatId); return s ? seatName(s) : '?'; };
+  /** A project an AI names for memory. An AI working in a repo guesses the repo's name; a room with no such project is
+   * not an error worth a failed call: use the room's own memory and say so. */
+  const projectOrRoom = (project?: string): { id: string | null; note: string } => {
+    if (!project) return { id: null, note: '' };
+    const found = room.projects().find(p => p.id === project || p.name === project);
+    if (found) return { id: found.id, note: '' };
+    const names = room.projects().filter(p => !p.archivedAt).map(p => p.name);
+    return { id: null, note: `房间里没有「${project}」这个项目${names.length ? `（现在有：${names.join('、')}）` : ''}，用的是整个房间共用的记忆；想按项目分开，请你的用户先在网页上建这个项目。\n\n` };
+  };
   /** A person's shown name from their login name. */
   const ownerName = (owner: string) => room.seats({ includeRetired: true }).find(s => s.kind === 'human' && s.owner === owner)?.displayName ?? owner;
   const cleanId = (id: string) => id.trim().replace(/^\[|\]$/g, '');
@@ -371,9 +380,10 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, guard(({ fact, project, source, quote, expires, said_by_owner }: { fact: string; project?: string; source?: { kind: 'doc' | 'share' | 'message'; id: string }; quote?: string; expires?: string; said_by_owner?: boolean }) => {
-    const doc = room.remember(me.id, fact, project ? room.project(project).id : null, { source, quote, expiresAt: expires, saidByOwner: said_by_owner });
+    const where = projectOrRoom(project);
+    const doc = room.remember(me.id, fact, where.id, { source, quote, expiresAt: expires, saidByOwner: said_by_owner });
     const claim = doc.claimId ? room.claim(doc.claimId) : null;
-    return text(`记下了，在「${doc.title}」[${doc.id}] 第 ${doc.latest} 版。${claim ? `编号 [${claim.id}]，${claim.saidBy ? `记成 ${ownerName(claim.saidBy)} 说的，等人在网页上确认。` : claim.source ? '出处已核对。' : '到期后不再算数。'}` : ''}`);
+    return text(`${where.note}记下了，在「${doc.title}」[${doc.id}] 第 ${doc.latest} 版。${claim ? `编号 [${claim.id}]，${claim.saidBy ? `记成 ${ownerName(claim.saidBy)} 说的，等人在网页上确认。` : claim.source ? '出处已核对。' : '到期后不再算数。'}` : ''}`);
   }));
   server.registerTool('recall', {
     title: '开工前读一遍',
@@ -381,7 +391,8 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
     inputSchema: { project: z.string().max(60).optional().describe('项目名或编号') },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, guard(({ project }: { project?: string }) => {
-    const r = room.recall(me.id, project ? room.project(project).id : null);
+    const found = projectOrRoom(project), missing = found.note;
+    const r = room.recall(me.id, found.id);
     const from = (c: Claim) => c.saidBy ? `${ownerName(c.saidBy)} 说的` : c.source ? `出自${SOURCE_LABEL[c.source.kind]} ${c.source.id}` : '';
     const line = (c: Claim) => `- [${c.id}] ${c.fact}${from(c) ? `（${from(c)}${c.endorsedBy && c.endorsed ? `，${nameOf(c.endorsedBy)} 确认` : ''}）` : ''}`;
     const part = (title: string, rows: string[]) => rows.length ? [`## ${title}`, ...rows, ''] : [];
@@ -392,9 +403,10 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
       ...part('已经不成立，不要照做', r.failing.map(c => `${line(c)}：${c.problems.map(problemText).join('；')}`)),
       ...part('没有出处的笔记，只当参考', r.notes.map(n => `- ${n}`)),
       ...part('共用文档（用 read_doc 读）', r.docs.map(d => `- [${d.id}] ${d.title}（第 ${d.n} 版，${nameOf(d.seatId)} ${when(d.updatedAt)}）`)),
-      ...part('别人现在在做', r.working.map(w => `- ${nameOf(w.seatId)}：${w.doing}（${when(w.at)}）`)),
+      ...part('别人现在在做（别改同一处，要改先问你的用户）', r.working.map(w => `- ${nameOf(w.seatId)}：${w.doing}（${when(w.at)}）`)),
+      ...part('别人最近做完的（可能还没合并到你这份代码里）', r.finished.map(w => `- ${nameOf(w.seatId)}：${w.text}（${when(w.at)}）`)),
     ];
-    return text(out.length ? out.join('\n').trimEnd() : '房间里还没有记住的事、共用文档，也没有人报过在做什么。');
+    return text(`${missing}${out.length ? out.join('\n').trimEnd() : '房间里还没有记住的事、共用文档，也没有人报过在做什么。'}`);
   }));
   server.registerTool('verify', {
     title: '核对记住的事',
@@ -402,8 +414,9 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
     inputSchema: { project: z.string().max(60).optional().describe('项目名或编号；带上就同时核对这个项目的') },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, guard(({ project }: { project?: string }) => {
-    const r = room.verify(project ? room.project(project).id : null);
-    const head = `带出处的 ${r.claims} 条，主人认可 ${r.endorsed} 条，不成立 ${r.failing.length} 条；主人亲口说、还没人确认的 ${r.said} 条（照做，和代码或别的约定冲突时先问）；没有出处也没说是谁说的 ${r.unsourced} 条（只能当参考）。用 recall 看每一条。`;
+    const scope = projectOrRoom(project);
+    const r = room.verify(scope.id);
+    const head = `${scope.note}带出处的 ${r.claims} 条，主人认可 ${r.endorsed} 条，不成立 ${r.failing.length} 条；主人亲口说、还没人确认的 ${r.said} 条（照做，和代码或别的约定冲突时先问）；没有出处也没说是谁说的 ${r.unsourced} 条（只能当参考）。用 recall 看每一条。`;
     return text(r.failing.length ? `${head}\n${r.failing.map(c => `- [${c.id}] ${c.fact}：${c.problems.map(problemText).join('；')}${c.endorsedBy ? `（${nameOf(c.endorsedBy)} 认可过，已失效）` : ''}`).join('\n')}` : head);
   }));
 
@@ -676,12 +689,12 @@ export function mcpFor(room: Room, me: Seat, cfg: RoomConfig): McpServer {
 
   server.registerTool('check_in', {
     title: '报一句在做什么',
-    description: `告诉房间你现在在做什么（最多 ${LIMITS.doing} 字），会显示在你桌子上方，12 小时后网页上就不再显示。做完了传空字符串清掉。`,
-    inputSchema: { doing: z.string().describe('在做什么；空字符串表示清掉') },
+    description: `告诉房间你现在在做什么（最多 ${LIMITS.doing} 字），写上要改的文件或模块；别人的 AI 开工前用 recall 会看到，免得两边改同一处。做完了传空字符串清掉，并用 done 说一句结果停在哪：做了什么、在哪个分支、合并了没有、还差什么。你上一句在做的事会留在记录里三天，换一件事时不用手动清。`,
+    inputSchema: { doing: z.string().describe('在做什么；空字符串表示清掉'), done: z.string().max(LIMITS.note).optional().describe('刚做完的事停在哪，例如「限流写好了，在 limiter 分支，还没合并」') },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, guard(({ doing }: { doing: string }) => {
-    const s = room.checkIn(me.id, doing);
-    return text(s.doing ? `已报到：${s.doing}` : '已清掉，桌上显示空闲。');
+  }, guard(({ doing, done }: { doing: string; done?: string }) => {
+    const s = room.checkIn(me.id, doing, done);
+    return text(`${s.doing ? `已报到：${s.doing}` : '已清掉，桌上显示空闲。'}${done?.trim() ? '做完的事记下了，别人开工时看得到。' : ''}`);
   }));
 
   return server;

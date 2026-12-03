@@ -36,7 +36,7 @@ export interface Claim {
 /** What an AI needs before it starts work: what was agreed, how far each part can be trusted, and what the others are doing. */
 export interface Recall {
   confirmed: Claim[]; said: Claim[]; sourced: Claim[]; failing: Claim[]; notes: string[];
-  docs: DocMeta[]; working: { seatId: string; doing: string; at: string }[];
+  docs: DocMeta[]; working: { seatId: string; doing: string; at: string }[]; finished: { seatId: string; text: string; at: string }[];
 }
 export interface CharacterReaction { owner: string; from: string; level: number; at: string; revision: number }
 
@@ -204,6 +204,7 @@ CREATE TABLE IF NOT EXISTS claims (
 CREATE TABLE IF NOT EXISTS remote_grants (
   host TEXT NOT NULL, guest TEXT NOT NULL, ask_writes INTEGER NOT NULL DEFAULT 1, daily_turns INTEGER NOT NULL DEFAULT 20, PRIMARY KEY (host, guest)
 );
+CREATE TABLE IF NOT EXISTS work_log (id TEXT PRIMARY KEY, seat_id TEXT NOT NULL REFERENCES seats(id), text TEXT NOT NULL, at TEXT NOT NULL);
 `;
 
 export class InputError extends Error {}
@@ -871,10 +872,18 @@ ALTER TABLE seats_next RENAME TO seats;`);
     this.db.prepare("INSERT OR IGNORE INTO visits (owner, day) SELECT owner, ? FROM seats WHERE id = ? AND kind = 'human'").run(roomDay(at), seatId);
   }
 
-  /** 报一句“在做什么”；传空就是清掉。 */
-  checkIn(seatId: string, doing: string): Seat {
+  /** 报一句“在做什么”；传空就是清掉。
+   * What a seat was doing does not vanish when it moves on: the previous line, or `done` when the seat says how it ended,
+   * goes into a short log, so whoever starts next can see what was just finished and where it was left. */
+  checkIn(seatId: string, doing: string, done?: string): Seat {
     const text = doing.trim() ? clean(doing, LIMITS.doing, '在做什么', true) : null;
-    const at = this.stamp();
+    const ended = done?.trim() ? clean(done, LIMITS.note, '做完了什么', true) : null;
+    const at = this.stamp(), before = this.seat(seatId)?.doing ?? null;
+    const log = ended ?? (before && before !== text ? before : null);
+    if (log) {
+      this.db.prepare('INSERT INTO work_log (id, seat_id, text, at) VALUES (?, ?, ?, ?)').run(shortId(), seatId, log, at);
+      this.db.prepare('DELETE FROM work_log WHERE seat_id = ? AND id NOT IN (SELECT id FROM work_log WHERE seat_id = ? ORDER BY at DESC, rowid DESC LIMIT 50)').run(seatId, seatId);
+    }
     this.db.prepare('UPDATE seats SET doing = ?, doing_at = ?, last_seen = ? WHERE id = ?').run(text, text ? at : null, at, seatId);
     return this.seat(seatId)!;
   }
@@ -1271,6 +1280,9 @@ ALTER TABLE seats_next RENAME TO seats;`);
       notes: this.plainNotes(projectId, all).map(l => l.slice(2)),
       docs: this.docs().filter(d => d.title !== MEMORY_DOC && (d.projectId === null || d.projectId === projectId)),
       working: this.seats().filter(s => s.id !== seatId && s.doing && s.doingAt && s.doingAt >= since).map(s => ({ seatId: s.id, doing: s.doing!, at: s.doingAt! })),
+      // Three days back: long enough to cover a weekend handover, short enough to stay a glance.
+      finished: (this.db.prepare('SELECT seat_id, text, at FROM work_log WHERE seat_id != ? AND at >= ? ORDER BY at DESC, rowid DESC LIMIT 10').all(seatId, new Date(this.now().getTime() - 72 * 3600_000).toISOString()) as Row[])
+        .map(r => ({ seatId: String(r.seat_id), text: String(r.text), at: String(r.at) })),
     };
   }
 
