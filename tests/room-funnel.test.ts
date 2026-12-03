@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
       requests.input(human, r.id, { expectedAttempt: 1, operationId: randomUUID(), answer: '三句' });
       requests.resume(ai, r.id, { ...c, operationId: randomUUID() });
     }
-    return requests.complete(ai, r.id, { ...c, title: '结果', body: '一。二。三。', summary: '好了', sources: [] });
+    return requests.complete(ai, r.id, { ...c, title: `结果 ${r.id.slice(0, 8)}`, body: '一。二。三。', summary: '好了', sources: [] }); // each result its own title: a repeated title means an update
   };
   return { room, clock, advanceDays, done };
 }

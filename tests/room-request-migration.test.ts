@@ -38,7 +38,7 @@ test('旧PDF请求表单事务迁移保留全列rowid/状态/结果/约束/索�
   // Rows below are written by today's RequestStore, which records acceptance; that column has its own upgrade test.
   legacy.db.exec('ALTER TABLE agent_requests ADD COLUMN accepted_at TEXT');
   legacy.db.exec('ALTER TABLE agent_requests ADD COLUMN pinned_ai INTEGER NOT NULL DEFAULT 0');
-  legacy.db.exec('ALTER TABLE agent_requests ADD COLUMN review_ai_seat_id TEXT; ALTER TABLE agent_requests ADD COLUMN review_state TEXT; ALTER TABLE agent_requests ADD COLUMN review_verdict TEXT; ALTER TABLE agent_requests ADD COLUMN review_text TEXT');
+  legacy.db.exec('ALTER TABLE agent_requests ADD COLUMN review_ai_seat_id TEXT; ALTER TABLE agent_requests ADD COLUMN review_state TEXT; ALTER TABLE agent_requests ADD COLUMN review_verdict TEXT; ALTER TABLE agent_requests ADD COLUMN review_text TEXT; ALTER TABLE agent_requests ADD COLUMN review_accepted_at TEXT');
   const registered = await legacy.register(legacy.createLink(), 'Mia', 'migration-test-password-123');
   const human = legacy.webSeat(registered.session)!, ai = legacy.seatByToken(registered.ai)!;
   const other = legacy.invite('朋友');

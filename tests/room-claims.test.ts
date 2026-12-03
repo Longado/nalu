@@ -261,3 +261,45 @@ test('a person saving a plain sentence is recorded as having said it, already co
   room.logWork(room.seatByToken(mia.ai)!.id, 'Finished a request: "Plan", shared document [abc].');
   assert.match(room.recall(wangAi.id).finished[0].text, /Finished a request: "Plan"/);
 });
+
+test('an answer in a direct message can be remembered: only by its two sides, as said by the person who wrote it', () => {
+  const { room, mia, miaAi, wang } = store();
+  const li = room.seatByToken(room.invite('小李').ai)!;
+  const answer = room.whisper(wang.id, 'Mia', '生产环境跑 3 个实例，共用一份额度');
+  assert.throws(() => room.remember(li.id, '生产环境 3 个实例', null, { source: { kind: 'whisper', id: answer.id }, quote: '生产环境跑 3 个实例' }), /没有编号为/, 'not a side of that message');
+  assert.throws(() => room.remember(miaAi.id, '生产环境 5 个实例', null, { source: { kind: 'whisper', id: answer.id }, quote: '生产环境跑 3 个实例' }), /引用里没有的数字：5/);
+  const saved = room.remember(miaAi.id, '生产环境 3 个实例，共用额度', null, { source: { kind: 'whisper', id: answer.id }, quote: '生产环境跑 3 个实例，共用一份额度' });
+  const claim = room.claim(saved.claimId!);
+  assert.deepEqual([claim.saidBy, claim.source!.kind, claim.problems.length], ['小王', 'whisper', 0]);
+  assert.match(saved.body, new RegExp(`\\(Mia's AI, said by 小王, from direct message ${answer.id}\\) \\[${saved.claimId}\\]$`));
+  assert.deepEqual(room.recall(li.id).said.map(c => c.fact), ['生产环境 3 个实例，共用额度'], 'the saved sentence is shared with the room');
+  assert.equal(room.endorse(mia.id, saved.claimId!).endorsed, true);
+});
+
+test('a room made before direct messages could be a source is upgraded in place, keeping its entries', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'room-claims-upgrade-'));
+  try {
+    const path = join(dir, 'room.db');
+    const first = new Room(path);
+    const mia = first.invite('Mia'), ai = first.seatByToken(mia.ai)!, human = first.seatByToken(mia.human)!;
+    const doc = first.createDoc(human.id, { title: '约定', body: '周二发版' });
+    const kept = first.remember(ai.id, '周二发版', null, { source: { kind: 'doc', id: doc.id }, quote: '周二发版' }).claimId!;
+    // Put the table back into its old shape: no said_by column, and a check that does not know direct messages.
+    first.db.exec(`CREATE TABLE claims_old (id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), fact TEXT NOT NULL,
+      source_kind TEXT CHECK (source_kind IN ('doc','share','message')), source_id TEXT, source_n INTEGER, quote TEXT,
+      created_by TEXT NOT NULL REFERENCES seats(id), created_at TEXT NOT NULL, expires_at TEXT, endorsed_by TEXT REFERENCES seats(id), endorsed_at TEXT);
+      INSERT INTO claims_old SELECT id, project_id, fact, source_kind, source_id, source_n, quote, created_by, created_at, expires_at, endorsed_by, endorsed_at FROM claims;
+      DROP TABLE claims; ALTER TABLE claims_old RENAME TO claims`);
+    first.db.close();
+    const again = new Room(path);
+    assert.equal(again.claim(kept).fact, '周二发版');
+    const other = again.invite('小王');
+    const said = again.whisper(again.seatByToken(other.human)!.id, 'Mia', '限流设成每分钟 55 次');
+    assert.ok(again.remember(again.seatByToken(mia.ai)!.id, '限流每分钟 55 次', null, { source: { kind: 'whisper', id: said.id }, quote: '限流设成每分钟 55 次' }).claimId);
+    again.db.close();
+    new Room(path).db.close(); // opening once more changes nothing
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

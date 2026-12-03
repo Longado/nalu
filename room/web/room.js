@@ -83,7 +83,9 @@ const aisOf = (owner, seats = d().seats) => seats.filter(s => s.kind === 'ai' &&
 const aiTitle = s => s?.label || 'AI';
 // A second AI reads the result and says whether it holds up; the person decides what to do with that.
 const reviewerName = r => aiTitle(seatById(r.review?.aiSeatId));
-const reviewNote = r => !r.review || r.status !== 'done' ? '' : r.review.state === 'waiting' ? t('等 {ai} 审阅', { ai: reviewerName(r) }) : r.review.verdict === 'ok' ? t('{ai} 审过：可以用', { ai: reviewerName(r) }) : t('{ai} 提了修改意见', { ai: reviewerName(r) });
+const reviewAskedMe = r => r.status === 'done' && r.review && !r.review.acceptedAt && r.review.owner === d().me.owner;
+const reviewAskButtons = r => `<button class="btn sm pri" type="button" data-request-action="review-accept" data-request-id="${esc(r.id)}">${t('让我的 AI 审')}</button><button class="btn sm" type="button" data-request-action="review-decline" data-request-id="${esc(r.id)}">${t('不审')}</button>`;
+const reviewNote = r => !r.review || r.status !== 'done' ? '' : !r.review.acceptedAt ? (reviewAskedMe(r) ? t('{owner}想请你的 {ai} 审这份结果', { owner: ownerName(r.requestedBy), ai: reviewerName(r) }) : t('等{owner}同意让 {ai} 来审', { owner: ownerName(r.review.owner), ai: reviewerName(r) })) : r.review.state === 'waiting' ? t('等 {ai} 审阅', { ai: reviewerName(r) }) : r.review.verdict === 'ok' ? t('{ai} 审过：可以用', { ai: reviewerName(r) }) : t('{ai} 提了修改意见', { ai: reviewerName(r) });
 const reviseButton = (r, pri = true) => ownRequest(r) && r.status === 'done' && r.review?.state === 'done' ? `<button class="btn sm${pri ? ' pri' : ''}" type="button" data-request-action="revise" data-request-id="${esc(r.id)}">${t('按意见再改')}</button>` : '';
 const aiPerOwner = () => [...new Set(d().seats.filter(s => s.kind === 'ai').map(s => s.owner))].map(o => aisOf(o)[0]);
 const seatById = (id) => d().seats.find((s) => s.id === id) ?? d().authors?.find((s) => s.id === id);
@@ -647,7 +649,7 @@ function docPane() {
 
 // 「记住的事」里带出处的条目：房间核对过原话，人可以认可；来源改了或过期，认可就失效。
 const CLAIM_PROBLEM = { source_gone: () => t('来源已经不在了'), quote_missing: () => t('来源改过，引用的原话找不到了'), number_unsupported: p => t('数字没有出处：{list}', { list: p.numbers.join(t('、')) }), expired: p => t('{date} 已过期', { date: p.at.slice(0, 10) }) };
-const CLAIM_SOURCE = { doc: () => t('文档'), share: () => t('动词|分享'), message: () => t('单条|频道消息') };
+const CLAIM_SOURCE = { doc: () => t('文档'), share: () => t('动词|分享'), message: () => t('单条|频道消息'), whisper: () => t('单条|悄悄话') };
 function claimsHtml(claims) {
   const row = c => {
     const broken = c.problems.length > 0;
@@ -766,7 +768,7 @@ function requestLine(r) {
 }
 
 // What happened so far, in plain words.
-const HISTORY_WORDS = () => ({ created: t('交出去了'), accepted: t('对方接了'), declined: t('对方没接'), claimed: t('开始做'), progress: '', failed: t('没做成'), completed: t('做好了'), retried: t('再试一次'), withdrawn: t('撤回了'), abandoned: t('结束了'), question: t('问你'), input_reply: t('你回答'), resume: t('接着做'), cancel_request: t('请它停下'), cancel_ack: t('停下了'), reviewed: t('审过了'), revise: t('按意见再改') });
+const HISTORY_WORDS = () => ({ review_accepted: t('同意来审'), review_declined: t('不审这一份'), created: t('交出去了'), accepted: t('对方接了'), declined: t('对方没接'), claimed: t('开始做'), progress: '', failed: t('没做成'), completed: t('做好了'), retried: t('再试一次'), withdrawn: t('撤回了'), abandoned: t('结束了'), question: t('问你'), input_reply: t('你回答'), resume: t('接着做'), cancel_request: t('请它停下'), cancel_ack: t('停下了'), reviewed: t('审过了'), revise: t('按意见再改') });
 
 // The request dialog: the task is the title, then where it stands and the one thing you can do.
 function requestDetailHtml(r) {
@@ -782,6 +784,7 @@ function requestDetailHtml(r) {
   if (r.status === 'done') lines.push(webSourceLinks(r.resultSources));
   const controls = [];
   if (awaitingMe(r)) controls.push(acceptButtons(r));
+  if (reviewAskedMe(r)) controls.push(reviewAskButtons(r));
   else if (r.status === 'pending' && mine) controls.push(`<button class="btn sm" type="button" data-request-action="withdraw" data-request-id="${esc(r.id)}">${t('撤回')}</button>`);
   if (r.status === 'failed' && mine) controls.push(retryButton(r));
   if (r.status === 'done') {
@@ -822,14 +825,14 @@ const requestState = r => r.status === 'done' ? [aiTitle(requestAi(r)), reviewNo
   : r.status === 'pending' ? t('等{ai} 来做', { ai: requestWho(r) }) + (myAiRequest(r) && pendingOffline(r) ? t('（AI 不在线）') : '')
   : ['working', 'needs_input'].includes(r.status) ? [t('{ai} 在做', { ai: aiTitle(requestAi(r)) }), r.progress].filter(Boolean).join(' · ')
   : requestLabel(r);
-const rowAction = r => awaitingMe(r) ? acceptButtons(r) : r.status === 'failed' && ownRequest(r) ? retryButton(r)
+const rowAction = r => awaitingMe(r) ? acceptButtons(r) : reviewAskedMe(r) ? reviewAskButtons(r) : r.status === 'failed' && ownRequest(r) ? retryButton(r)
   : r.status === 'needs_input' && !requestAnswered(r) && ownRequest(r) ? answerButton(r)
   : r.status === 'done' && r.review?.verdict === 'changes' ? reviseButton(r) : '';
 const requestRow = r => `<li class="req-row" data-request-state="${esc(r.status)}"><button type="button" class="req-main" ${r.status === 'done' ? 'data-request-result' : 'data-request-open'}="${esc(r.id)}"><span class="req-topic">${esc(requestTopic(r))}</span><span class="req-sub">${esc(requestState(r))}</span></button>${rowAction(r)}</li>`;
 function recentRequestsHtml() {
-  const recent = requests().filter(r => ownRequest(r) || r.targetOwner === d().me.owner);
+  const recent = requests().filter(r => ownRequest(r) || r.targetOwner === d().me.owner || r.review?.owner === d().me.owner);
   if (!recent.length) return `<p class="req-empty">${t('在聊天里点一条消息，选“交给 AI”。')}</p>`;
-  const needsYou = r => awaitingMe(r) || (ownRequest(r) && (r.status === 'failed' || (r.status === 'needs_input' && !requestAnswered(r)) || (r.status === 'done' && r.review?.verdict === 'changes')));
+  const needsYou = r => awaitingMe(r) || reviewAskedMe(r) || (ownRequest(r) && (r.status === 'failed' || (r.status === 'needs_input' && !requestAnswered(r)) || (r.status === 'done' && r.review?.verdict === 'changes')));
   const moving = r => !needsYou(r) && (['pending', 'working', 'cancel_requested'].includes(r.status) || r.status === 'needs_input');
   // One column, by what the person has to do: act now, wait, or read. Stopped ones sit under the finished ones.
   const sections = [[t('要你处理'), recent.filter(needsYou)], [t('在做'), recent.filter(moving)], [t('做好了'), recent.filter(r => !needsYou(r) && ['done', 'cancelled'].includes(r.status))]].filter(([, list]) => list.length);
@@ -867,10 +870,13 @@ function requestTargetHtml(source) {
     ...(theirs.length ? [`<option value="peer:">${esc(t('{owner}的 AI（要他同意）', { owner: ownerName(peer) }))}</option>`, ...(theirs.length > 1 ? theirs.map(s => `<option value="peer:${esc(s.id)}">${esc(t('{owner}的 {ai}（要他同意）', { owner: ownerName(peer), ai: aiTitle(s) }))}</option>`) : [])] : [])];
   return `<label class="request-pick">${t('交给')}<span class="request-select"><select name="to" aria-label="${t('交给哪个 AI')}">${options.join('')}</select></span></label>${requestReviewPicker()}`;
 }
+// Who can review: another of my own AIs (when I have two), or someone else's AI, which starts only after its owner agrees.
 function requestReviewPicker() {
-  const ais = aisOf(d().me.owner);
-  if (ais.length < 2) return '';
-  return `<label class="request-pick">${t('谁来审')}<span class="request-select"><select name="reviewAiSeatId" aria-label="${t('请哪个 AI 审阅结果')}"><option value="">${t('不用审')}</option>${ais.map(s => `<option value="${esc(s.id)}">${esc(aiTitle(s))}</option>`).join('')}</select></span></label>`;
+  const mine = aisOf(d().me.owner), own = mine.length > 1 ? mine : [];
+  const others = d().people.filter(p => p !== d().me.owner).flatMap(p => shownAis(p));
+  if (!own.length && !others.length) return '';
+  const option = (s, label) => `<option value="${esc(s.id)}">${esc(label)}</option>`;
+  return `<label class="request-pick">${t('谁来审')}<span class="request-select"><select name="reviewAiSeatId" aria-label="${t('请哪个 AI 审阅结果')}"><option value="">${t('不用审')}</option>${own.map(s => option(s, aiTitle(s))).join('')}${others.map(s => option(s, t('{owner}的 {ai}（要他同意）', { owner: ownerName(s.owner), ai: aiTitle(s) }))).join('')}</select></span></label>`;
 }
 
 function startRequest(sourceId) {

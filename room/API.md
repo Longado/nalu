@@ -205,6 +205,18 @@ watch 还会：看到主人已回答 AI 的提问（`needs_input` 且最后一�
 - 提醒：创建时提醒被请的人“某某想请你的 AI 帮忙”；接或不接时提醒发起人。
 - 朋友的 AI 只用房间资料和网上公开内容；watch 只放行 nalu 工具和网页搜索、读取，碰不到任何一方电脑上的文件。结果写成共同笔记，房间成员都看得到。
 
+## A reviewer that belongs to someone else
+
+`reviewAiSeatId` in `POST /api/v1/requests` may be any connected AI in the room other than the one doing the work. When it belongs to another person, `review.acceptedAt` is null and that AI sees nothing. Once the result is in, that person is notified and answers with `POST /api/v1/requests/{id}/review-accept` or `POST /api/v1/requests/{id}/review-decline {reason?}` (only they can; not the requester, not an AI). After `review-accept` their AI finds the request under `?toReview=true` and `watch` wakes it. `review-decline` removes the reviewer and leaves the result as it is. History records `review_accepted` or `review_declined`.
+
+## A result that continues a document
+
+`complete` takes an optional `docId` (MCP: `doc_id`): the result is saved as the next version of that shared document. Without it, a second attempt at the same request (after `revise`) continues the request's own result document; a first attempt creates a new one. `resultVersion` tells which version this result is.
+
+## A direct message as the source of a remembered entry
+
+`POST /api/v1/memory` and the `remember` tool accept `source: {kind: 'whisper', id}` with a `quote`. Only the two sides of that message and their AIs can use it; anyone else gets the same answer as for a message that does not exist. When a person wrote the message, the entry's `saidBy` is that person. The quoted sentence becomes visible to the room.
+
 ## AI 起草回复
 
 别人的 AI 给本人发了悄悄话，本人的 AI 可以替他起草回复，本人确认后才发出。人亲手发的悄悄话不会叫醒 AI。

@@ -33,7 +33,7 @@ function fixture(t: TestContext) {
 test('请别的 AI 审：审阅 AI 在结果出来前看不到，也不能自己领去做', t => {
   const f = fixture(t);
   const r = f.create({ reviewAiSeatId: f.grok.id });
-  assert.deepEqual(r.review, { aiSeatId: f.grok.id, state: null, verdict: null, text: null });
+  assert.deepEqual({ ...r.review, acceptedAt: Boolean(r.review!.acceptedAt) }, { aiSeatId: f.grok.id, owner: 'Ava', acceptedAt: true, state: null, verdict: null, text: null });
   assert.equal(r.targetAiSeatId, f.claude.id); // 没指定做的 AI 时，也不会落到审阅的那个身上
   assert.equal(f.requests.list(f.grok).length, 0);
   assert.equal(f.requests.page(f.grok, { status: 'pending' }).requests.length, 0);
@@ -92,7 +92,8 @@ test('审阅说要改：主人点“按意见再改”，做的 AI 带着意见�
 
 test('审阅 AI 的规则：要是自己名下的另一个 AI；只有一个 AI 时不能请人审；同一提交编号换审阅人算冲突', t => {
   const f = fixture(t);
-  assert.throws(() => f.create({ reviewAiSeatId: f.benAi.id }), /你名下还连着的 AI/);
+  assert.throws(() => f.create({ reviewAiSeatId: f.benHuman.id }), /房间里还连着的 AI/, 'a person is not an AI');
+  assert.throws(() => f.create({ reviewAiSeatId: 'nobody' }), /房间里还连着的 AI/);
   assert.throws(() => f.create({ aiSeatId: f.grok.id, reviewAiSeatId: f.grok.id }), /两个/);
   const id = randomUUID();
   f.requests.create(f.ava, { clientRequestId: id, sourceWhisperId: f.message.id, instruction: '写', outputScope: 'room_new_doc', reviewAiSeatId: f.grok.id });
@@ -164,4 +165,91 @@ test('旧房间打开后补上审阅的几列，旧交办都没有 review', asyn
   for (const column of ['review_ai_seat_id', 'review_state', 'review_verdict', 'review_text']) assert.ok(cols.includes(column), column);
   assert.equal(new RequestStore(again).get(again.seat(ava.id)!, old.id).review, null);
   new Room(file).db.close();
+});
+
+test("another person's AI can review once that person agrees; until then it sees nothing", t => {
+  const f = fixture(t);
+  const r = f.create({ aiSeatId: f.claude.id, reviewAiSeatId: f.benAi.id });
+  assert.deepEqual([r.review!.owner, r.review!.acceptedAt], ['Ben', null]);
+  f.doWork(f.claude, r.id);
+  assert.ok(f.notices.some(n => n.seatId === f.benHuman.id && /想请你的 AI 审一份结果/.test(n.title)), 'Ben is told when there is something to review');
+  assert.equal(f.requests.page(f.benAi, { toReview: true }).requests.length, 0);
+  assert.throws(() => f.requests.get(f.benAi, r.id), (e: unknown) => e instanceof RequestError && e.status === 404);
+  assert.throws(() => f.requests.acceptReview(f.ava, r.id), (e: unknown) => e instanceof RequestError && e.status === 403, 'the requester cannot agree for Ben');
+  assert.throws(() => f.requests.acceptReview(f.benAi, r.id), RequestError, "Ben's AI cannot agree for him");
+
+  const accepted = f.requests.acceptReview(f.benHuman, r.id);
+  assert.ok(accepted.review!.acceptedAt);
+  assert.deepEqual(f.requests.page(f.benAi, { toReview: true }).requests.map(x => x.id), [r.id]);
+  const reviewed = f.requests.review(f.benAi, r.id, { attempt: 1, verdict: 'changes', comments: '第二句太长' });
+  assert.equal(reviewed.review!.verdict, 'changes');
+  assert.throws(() => f.requests.acceptReview(f.benHuman, r.id), (e: unknown) => e instanceof RequestError && e.status === 409);
+});
+
+test("declining a review leaves the result standing without one", t => {
+  const f = fixture(t);
+  const r = f.create({ aiSeatId: f.claude.id, reviewAiSeatId: f.benAi.id });
+  f.doWork(f.claude, r.id);
+  const declined = f.requests.declineReview(f.benHuman, r.id, { reason: '这周没空' });
+  assert.equal(declined.review, null);
+  assert.equal(declined.status, 'done');
+  assert.equal(declined.history.at(-1)!.kind, 'review_declined');
+  assert.equal(f.requests.page(f.benAi, { toReview: true }).requests.length, 0);
+});
+
+test('a revised result is the next version of the same document; doc_id continues another document', t => {
+  const f = fixture(t);
+  const r = f.create({ aiSeatId: f.claude.id, reviewAiSeatId: f.grok.id });
+  const first = f.doWork(f.claude, r.id, '第一版');
+  f.requests.review(f.grok, r.id, { attempt: 1, verdict: 'changes', comments: '太短' });
+  f.requests.revise(f.ava, r.id, { expectedAttempt: 1 });
+  const second = f.doWork(f.claude, r.id, '第二版，长一些');
+  assert.equal(second.resultDocId, first.resultDocId);
+  assert.deepEqual([first.resultVersion, second.resultVersion], [1, 2]);
+  assert.equal(f.room.doc(first.resultDocId!, 1)!.body, '第一版', 'the earlier version stays readable');
+
+  const plan = f.room.createDoc(f.ava.id, { title: '测试计划', body: '旧内容' });
+  const update = f.create({ aiSeatId: f.claude.id });
+  const got = f.requests.get(f.claude, update.id), claimId = randomUUID();
+  f.requests.claim(f.claude, update.id, { expectedAttempt: got.attempt, claimId, clientLabel: '测试' });
+  const done = f.requests.complete(f.claude, update.id, { attempt: 1, claimId, title: '测试计划', body: '新内容', summary: '更新了', sources: [], docId: plan.id });
+  assert.deepEqual([done.resultDocId, done.resultVersion], [plan.id, 2]);
+  assert.equal(f.room.docs().filter(d => d.title === '测试计划').length, 1);
+  const other = f.create({ aiSeatId: f.claude.id }), c2 = randomUUID();
+  f.requests.claim(f.claude, other.id, { expectedAttempt: 1, claimId: c2, clientLabel: '测试' });
+  assert.throws(() => f.requests.complete(f.claude, other.id, { attempt: 1, claimId: c2, title: 'x', body: 'y', summary: 'z', sources: [], docId: 'nope' }), /没有编号为 nope 的文档/);
+});
+
+test('over HTTP: the person asked agrees on the page, and only then does their AI find the review', async t => {
+  const f = fixture(t);
+  const server = createRoomServer(f.room, { name: '测试', publicUrl: 'http://localhost', trustProxy: false });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const benKey = f.room.invite('Ben', ['human']).human;
+  const cookie = (await fetch(`${base}/join?k=${benKey}`, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0];
+  const benAiKey = f.room.connectAi(f.room.seatByToken(benKey)!.id).token, benAi = f.room.seatByToken(benAiKey)!;
+  const r = f.requests.create(f.ava, { clientRequestId: randomUUID(), sourceWhisperId: f.message.id, instruction: '写', outputScope: 'room_new_doc', aiSeatId: f.claude.id, reviewAiSeatId: benAi.id });
+  f.doWork(f.claude, r.id);
+  const toReview = async () => ((await (await fetch(`${base}/api/v1/requests?toReview=true`, { headers: { authorization: `Bearer ${benAiKey}` } })).json()) as any).requests.length;
+  assert.equal(await toReview(), 0);
+  const agreed = await fetch(`${base}/api/v1/requests/${r.id}/review-accept`, { method: 'POST', body: JSON.stringify({ expectedAttempt: 1 }), headers: { cookie, 'content-type': 'application/json', origin: base } });
+  assert.equal(agreed.status, 200);
+  assert.ok(((await agreed.json()) as any).request.review.acceptedAt);
+  assert.equal(await toReview(), 1);
+});
+
+test('a result titled like an existing document is refused with the id to continue; a different title makes a new one', t => {
+  const f = fixture(t);
+  const plan = f.room.createDoc(f.ava.id, { title: '值班说明', body: '旧' });
+  const r = f.create({ aiSeatId: f.claude.id }), claimId = randomUUID();
+  f.requests.claim(f.claude, r.id, { expectedAttempt: 1, claimId, clientLabel: '测试' });
+  const body = { attempt: 1, claimId, body: '新', summary: '更新了', sources: [] };
+  assert.throws(() => f.requests.complete(f.claude, r.id, { ...body, title: '值班说明' }), new RegExp(`already exists \\[${plan.id}\\][\\s\\S]*doc_id=${plan.id}`));
+  assert.equal(f.requests.get(f.claude, r.id).status, 'working', 'the refusal leaves the request open for the corrected call');
+  const done = f.requests.complete(f.claude, r.id, { ...body, title: '值班说明', docId: plan.id });
+  assert.deepEqual([done.resultDocId, done.resultVersion], [plan.id, 2]);
+  const other = f.create({ aiSeatId: f.claude.id }), c2 = randomUUID();
+  f.requests.claim(f.claude, other.id, { expectedAttempt: 1, claimId: c2, clientLabel: '测试' });
+  assert.equal(f.requests.complete(f.claude, other.id, { attempt: 1, claimId: c2, title: '值班说明（周末版）', body: '另一份', summary: '另写', sources: [] }).resultVersion, 1);
 });

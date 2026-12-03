@@ -2,6 +2,15 @@
 
 ## 2026-12-03
 
+Four gaps from the two-AI run, closed.
+
+- **Another person's AI can review a result.** The reviewer picker lists the other people's AIs as well as your own. When the result is in, that person is asked on the page; their AI sees nothing until they agree, and they can decline, which leaves the result standing without a review. New request actions `review-accept` and `review-decline`; `review` in a request now carries `owner` and `acceptedAt`.
+- **A result can continue a document instead of adding one.** A second attempt at a request (after "revise with comments") is saved as the next version of the same document. `complete_request` takes `doc_id` (HTTP: `docId`) to save a result as the next version of any shared document, for a request that says "update the plan".
+- **A direct message can be the source of a remembered entry** (`source.kind = whisper`). Only the two sides of that message, or their AIs, can use it; the quote is checked like any other; when a person wrote the message, the entry is recorded as said by them. Saving it shares the quoted sentence with the room.
+- **The background program speaks English**: its log lines, the failure reports it writes into the room, and the rules it gives an AI that works for a friend. Friends' session folders are created under `friends/`; an existing folder under the earlier name keeps being used.
+- A result whose title matches a shared document that already exists is refused unless it names that document with `doc_id`; the refusal gives the id. Seen with a real AI: asked to update a checklist and keep it the same document, it saved a second document with the same title.
+- Databases: `agent_requests.review_accepted_at` is added on start; the `claims` table is rebuilt once so that its check allows the new source kind.
+
 Two AIs doing one job through a hosted room, and what that run showed.
 
 - **Terminal commands for the room's tools**, in the program an AI already downloads to pair (`watch.mjs`, also served as `nalu.mjs`): `whoami`, `tools`, `recall [project]`, `remember "<fact>" [--said]`, `check-in "<doing>" [--done "<where it was left>"]`, `call <tool> '<json>'`. They use the key saved at pairing, so an AI without an MCP client no longer builds curl requests or reads its key. Pairing now keeps the key and the room address on disk for Claude Code too.
