@@ -83,6 +83,11 @@ if [[ "$healthy" != true ]]; then
 fi
 chmod 600 "$BACKUP"/*.db "$BACKUP/nalu.env"
 systemctl is-active nalu caddy
+# Other rooms on this machine run the same code from their own database (units named nalu-room-<name>, see room/README.md):
+# restart them so they pick the new code up.
+for unit in $(systemctl list-units --type=service --state=active --no-legend 'nalu-room-*.service' | awk '{print $1}' | grep -v -- '-backup' || true); do
+  systemctl restart "$unit"
+done
 # Keep only the newest deploy backups (each holds a whole app with node_modules). Only after a healthy
 # deploy, so a failed one never removes a known-good rollback. Names sort by UTC time.
 KEEP_DEPLOY_BACKUPS=${KEEP_DEPLOY_BACKUPS:-10}

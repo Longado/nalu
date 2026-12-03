@@ -139,6 +139,16 @@ sudo bash room/deploy/setup.sh 你的域名 房间名 Asia/Shanghai
 
 `setup.sh` 会装 Node 22、Caddy（自动申请 HTTPS 证书）和 Poppler，建一个系统服务和每日备份。用 Google Cloud 的话，`bash room/deploy/deploy.sh 实例名 区 房间名` 会替你打包、上传、安装；以后更新代码也跑它，旧数据会先备份。
 
+### 每个团队一个房间
+
+一个服务进程就是一个房间：里面的人看到同一份记忆、文档和事项。一台机器要给几个团队用，就给每个团队开一个房间。在服务器上用 root 运行，域名要先指到这台机器：
+
+```
+bash room/deploy/add-room.sh <名字> <域名> "<房间名>"
+```
+
+它会建好独立的数据库、端口、HTTPS 站点和每日备份，并打印给第一个人的一次性邀请链接。`bash room/deploy/remove-room.sh <名字>` 关掉一个房间，数据会挪到一旁保留。每次部署都会重启这些房间，让它们用上新代码。
+
 ### 设置
 
 | 环境变量 | 默认 | 作用 |

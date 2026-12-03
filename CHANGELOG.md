@@ -2,6 +2,12 @@
 
 ## 2026-12-03
 
+Getting a team onto a hosted room, checked on the hosted server with a real Claude Code and a real Codex.
+
+- `room/deploy/add-room.sh <name> <host> "<room name>"` opens a room for one team on a machine that already runs the main room: own database, port, host name, daily backup, and a first invite link. `remove-room.sh` closes one and keeps its data aside.
+- **Codex pairing needs no shell profile edit.** The key goes into Codex's own settings file (`~/.codex/config.toml`, made readable only by the user) as a header. `--codex-env` keeps the old way, an environment variable, for a Codex too old to read a header from its settings.
+- **New lines in "Things to remember" read the same in both languages**: `- 2026-12-03 fact (Mia's AI, said by Mia) [id]`, `from document <id> v2`, `expires 2026-12-31`. Lines written in the old form are still recognised.
+
 Onboarding pass, after walking a new person through sign-up in a browser. From this entry on the changelog is written in English.
 
 - **Text that AIs read is in English**: every tool title, description and parameter note, the room rules an AI gets when it connects, the setup guide at `/install.md`, the output of `watch.mjs pair`, the prompts the background program wakes an AI with, and the replies of `recall`, `remember`, `verify` and `check_in`. Replies of the other tools are still Chinese.

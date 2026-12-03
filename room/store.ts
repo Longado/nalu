@@ -45,6 +45,7 @@ export interface CharacterReaction { owner: string; from: string; level: number;
 export const MEMORY_DOC = '记住的事';
 /** A line of that doc ends with the id of its claim, when it has one. */
 const MEMORY_LINE_ID = /\[([\w-]{8})\]\s*$/;
+const SOURCE_NAME = { doc: 'document', share: 'post', message: 'channel message' } as const;
 /** A reply the person's own AI wrote for them. Nothing is sent until the person sends it. */
 /** A friend (guest) talking to the AI on the host's own computer, after the host said yes. */
 export interface RemoteTurn { id: string; kind: 'guest' | 'ai' | 'error'; body: string; createdAt: string }
@@ -1163,7 +1164,7 @@ ALTER TABLE seats_next RENAME TO seats;`);
     // A person's own word is its own kind of backing: it is not checked against a text, a person confirms it.
     if (opts.saidByOwner && opts.source) throw new InputError('主人亲口说的事不用再带 source；出自房间里的文档、分享或消息时才带 source 和 quote');
     const saidBy = opts.saidByOwner && seat ? seat.owner : null;
-    let claimId: string | undefined, sourceNote = saidBy ? `，${seat!.displayName ?? saidBy} 说的` : '', claimRow: (string | number | null)[] | null = null;
+    let claimId: string | undefined, sourceNote = saidBy ? `, said by ${seat!.displayName ?? saidBy}` : '', claimRow: (string | number | null)[] | null = null;
     if (opts.source || opts.expiresAt || saidBy) {
       const expiresAt = opts.expiresAt ? this.expiry(opts.expiresAt) : null;
       let n: number | null = null, quote: string | null = null;
@@ -1175,19 +1176,23 @@ ALTER TABLE seats_next RENAME TO seats;`);
         const extra = unsupportedNumbers(line, quote, found.context);
         if (extra.length) throw new InputError(`要记住的话里有引用里没有的数字：${extra.join('、')}。把数字所在的原话一起引用，或者去掉数字`);
         n = found.n;
-        sourceNote = `，出自${SOURCE_LABEL[opts.source.kind]} ${opts.source.id}${n ? ` 第 ${n} 版` : ''}`;
+        sourceNote = `, from ${SOURCE_NAME[opts.source.kind]} ${opts.source.id}${n ? ` v${n}` : ''}`;
       }
       claimId = shortId();
       claimRow = [claimId, projectId, line, opts.source?.kind ?? null, opts.source?.id ?? null, n, quote, seatId, this.stamp(), expiresAt, saidBy];
-      if (expiresAt) sourceNote += `，${expiresAt.slice(0, 10)} 到期`;
+      if (expiresAt) sourceNote += `, expires ${expiresAt.slice(0, 10)}`;
     }
-    const entry = `- ${roomDay(this.stamp())} ${line}（${seat ? seatName(seat) : '?'}${sourceNote}）${claimId ? ` [${claimId}]` : ''}`;
+    // One line per fact, in a form that reads the same on a Chinese or an English page: who wrote it, then what backs it.
+    const signer = !seat ? '?' : seat.kind === 'human' ? (seat.displayName ?? seat.owner) : `${seat.displayName ?? seat.owner}'s AI`;
+    const entry = `- ${roomDay(this.stamp())} ${line} (${signer}${sourceNote})${claimId ? ` [${claimId}]` : ''}`;
     const cur = this.memoryDoc(projectId);
     // The same sentence is kept once. A plain line gives way to one that says who said it or where it comes from;
     // a plain repeat of something already there changes nothing.
     const lines = cur ? cur.body.trimEnd().split('\n') : [];
-    const same = lines.findIndex(l => l.startsWith('- ') && l.includes(` ${line}（`));
-    const samePlain = lines.findIndex(l => l.startsWith('- ') && l.includes(` ${line}（`) && !MEMORY_LINE_ID.test(l));
+    // Lines written before 2026-12-03 close the fact with a full-width bracket.
+    const holds = (l: string) => l.startsWith('- ') && (l.includes(` ${line} (`) || l.includes(` ${line}（`));
+    const same = lines.findIndex(holds);
+    const samePlain = lines.findIndex(l => holds(l) && !MEMORY_LINE_ID.test(l));
     if (cur && !claimRow && same >= 0) return cur;
     if (samePlain >= 0 && claimRow) lines[samePlain] = entry; else lines.push(entry);
     const doc = !cur ? this.createDoc(seatId, { title: MEMORY_DOC, body: entry, projectId }) : this.saveDoc(seatId, cur.id, { body: lines.join('\n'), base: cur.latest });

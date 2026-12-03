@@ -139,6 +139,16 @@ sudo bash room/deploy/setup.sh your.domain "Room name" Europe/Berlin
 
 `setup.sh` installs Node 22, Caddy (which gets the HTTPS certificate) and Poppler, and sets up a system service with daily backups. On Google Cloud, `bash room/deploy/deploy.sh <instance> <zone> <room name>` packs, uploads and installs for you; run it again to update, and it backs up the old data first.
 
+### One room per team
+
+One server process is one room: everyone in it sees the same memory, documents and to-dos. To host several teams on one machine, give each its own room. On the server, as root, with the host name already pointing at the machine:
+
+```
+bash room/deploy/add-room.sh <name> <host name> "<room name>"
+```
+
+It sets up a separate database, port, HTTPS site and daily backup, and prints a one-time invite link for the first person. `bash room/deploy/remove-room.sh <name>` closes a room and keeps its data aside. Each deploy restarts the extra rooms so they run the new code.
+
 ### Settings
 
 | Environment variable | Default | What it does |

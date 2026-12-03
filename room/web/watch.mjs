@@ -36,6 +36,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   name: { type: 'string' },
   dir: { type: 'string', default: join(homedir(), 'nalu') },
   project: { type: 'string' },
+  'codex-env': { type: 'boolean', default: false },
   every: { type: 'string', default: '20' },
   once: { type: 'boolean', default: false },
 } });
@@ -80,7 +81,7 @@ let paired;
 if (positionals[0] === 'pair') {
   const agentName = values.agent ?? 'claude';
   if (!room || !values.code || !['claude', 'codex', 'other'].includes(agentName) || (agentName === 'other' && (!values.name || values.watch))) {
-    console.error('Usage: node watch.mjs pair --room <room address> --code <pairing code> [--agent claude|codex] [--project <project folder>] [--watch]');
+    console.error('Usage: node watch.mjs pair --room <room address> --code <pairing code> [--agent claude|codex] [--project <project folder>] [--watch] [--codex-env]');
     console.error('  --project: the folder where you write code with your AI, so the AI there can read and write the room\'s agreements too');
     console.error('  An AI that is not Claude Code or Codex: node watch.mjs pair --room <room address> --code <pairing code> --agent other --name <your name, e.g. Grok> (no --watch)');
     process.exit(2);
@@ -129,9 +130,24 @@ if (positionals[0] === 'pair') {
     const tokenFile = join(values.dir, 'token');
     writeFileSync(tokenFile, paired + '\n', { mode: 0o600 }); chmodSync(tokenFile, 0o600);
     try { execFileSync(found, ['mcp', 'remove', 'nalu'], quiet); } catch {}
-    register(['mcp', 'add', 'nalu', '--url', mcpUrl, '--bearer-token-env-var', 'NALU_TOKEN']);
-    console.log(`Connected: you are ${got.owner}'s AI in the room "${got.name}". One more step: with your owner's agreement, add the line below to their shell startup file (for example ~/.zshrc), then open a new terminal and run codex.`);
-    console.log(`export NALU_TOKEN="$(cat ${tokenFile})"`);
+    if (values['codex-env']) {
+      // For a Codex too old to read a header from its settings: the key comes from an environment variable the owner sets.
+      register(['mcp', 'add', 'nalu', '--url', mcpUrl, '--bearer-token-env-var', 'NALU_TOKEN']);
+      console.log(`Connected: you are ${got.owner}'s AI in the room "${got.name}". One more step: with your owner's agreement, add the line below to their shell startup file (for example ~/.zshrc), then open a new terminal and run codex.`);
+      console.log(`export NALU_TOKEN="$(cat ${tokenFile})"`);
+    } else {
+      // Codex keeps the key in its own settings file, so there is nothing for the owner to add to a shell profile.
+      // `codex mcp add` has no option for a header, so the section is appended here; it was just removed above if it existed.
+      const home = process.env.CODEX_HOME || join(homedir(), '.codex'), file = join(home, 'config.toml');
+      try {
+        mkdirSync(home, { recursive: true });
+        const before = existsSync(file) ? readFileSync(file, 'utf8').replace(/\s*$/, '') : '';
+        writeFileSync(file, `${before ? `${before}\n\n` : ''}[mcp_servers.nalu]\nurl = ${JSON.stringify(mcpUrl)}\nhttp_headers = { Authorization = ${JSON.stringify(`Bearer ${paired}`)} }\n`, { mode: 0o600 });
+        chmodSync(file, 0o600);
+      } catch { console.error(`Could not write ${file}. The pairing code is used up: ask your owner to make a new message on the web page, then pair again with --codex-env.`); process.exit(1); }
+      console.log(`Connected: you are ${got.owner}'s AI in the room "${got.name}". The key is in ${file}, now readable only by this user. Ask your owner to open a new Codex and say "what does the room remember?".`);
+      console.log('If that Codex reports that the nalu server failed to start, it is too old for this: ask for a new pairing message and pair again with --codex-env.');
+    }
   }
   if (project) console.log(`\nSo that an AI working in this project reads the room's agreements every time it starts, add the lines below to ${join(project, 'CLAUDE.md')} with your owner's agreement (nothing more is needed if AGENTS.md already points to it; with no CLAUDE.md, add them to AGENTS.md):\n\n${POINTER}`);
   if (!values.watch) process.exit(0);
