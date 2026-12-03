@@ -19,7 +19,7 @@
 // you on the web page, unless you said that friend needn't be asked. Nothing else — no commands, no other
 // folders, none of your own Claude settings, tools or room identity. You can end it on the web page.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync, chmodSync, mkdtempSync, readdirSync, renameSync, rmSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync, chmodSync, mkdtempSync, readdirSync, renameSync, rmSync, realpathSync, statSync } from 'node:fs';
 import { homedir, platform, tmpdir } from 'node:os';
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,10 +35,18 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   agent: { type: 'string' },
   name: { type: 'string' },
   dir: { type: 'string', default: join(homedir(), 'nalu') },
+  project: { type: 'string' },
   every: { type: 'string', default: '20' },
   once: { type: 'boolean', default: false },
 } });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// What a repo's instruction file needs so that every session there starts from the room's memory. English: it goes into a repo.
+const POINTER = `## Shared memory (Nalu)
+Decisions that the code does not show live in our Nalu room (MCP server \`nalu\`).
+- Before you start a task, call \`recall\` and follow what it returns.
+- When your user tells you a decision, a convention or a rejected option, save it with \`remember\` and \`said_by_owner: true\`, one fact per call.
+- Say what you are about to change with \`check_in\`, and clear it when you are done.
+`;
 
 // `watch.mjs gate <dir>`: Claude starts this itself, as the permission check of a friend's session (an MCP server
 // on stdin/stdout). It holds no room key: each question goes into a file in <dir>, and the watch that started Claude
@@ -72,7 +80,8 @@ let paired;
 if (positionals[0] === 'pair') {
   const agentName = values.agent ?? 'claude';
   if (!room || !values.code || !['claude', 'codex', 'other'].includes(agentName) || (agentName === 'other' && (!values.name || values.watch))) {
-    console.error('用法：node watch.mjs pair --room <房间地址> --code <配对码> [--agent claude|codex] [--watch]');
+    console.error('用法：node watch.mjs pair --room <房间地址> --code <配对码> [--agent claude|codex] [--project <项目文件夹>] [--watch]');
+    console.error('  --project：平时在这个文件夹里用 AI 写代码，就让那里的 AI 也能进房间读写约定');
     console.error('  不是 Claude Code 或 Codex 的 AI：node watch.mjs pair --room <房间地址> --code <配对码> --agent other --name <你叫什么，如 Grok>（不能加 --watch）');
     process.exit(2);
   }
@@ -81,6 +90,9 @@ if (positionals[0] === 'pair') {
   if (!at || !(at.protocol === 'https:' || (at.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(at.hostname)))) {
     console.error('房间地址要以 https:// 开头。'); process.exit(2);
   }
+  // Checked before the code is spent: a wrong folder must not cost the owner a new code.
+  const project = values.project ? resolve(values.project) : null;
+  if (project && !(existsSync(project) && statSync(project).isDirectory())) { console.error(`找不到项目文件夹 ${project}。`); process.exit(2); }
   let found = '';
   if (agentName !== 'other') {
     try { found = execFileSync('/bin/sh', ['-lc', `command -v ${agentName}`], { encoding: 'utf8' }).trim(); } catch { found = ''; }
@@ -105,11 +117,14 @@ if (positionals[0] === 'pair') {
   }
   const mcpUrl = `${room}/mcp`, quiet = { cwd: values.dir, stdio: 'ignore' };
   // Node's own error for a failed command repeats its arguments, key included: never let that one print.
-  const register = args => { try { execFileSync(found, args, quiet); } catch { console.error(`${agentName} 没能登记 nalu 这个 MCP 服务。配对码已经用掉，请主人在网页上重新生成一段话再试。`); process.exit(1); } };
+  const register = (args, cwd = values.dir) => { try { execFileSync(found, args, { ...quiet, cwd }); } catch { console.error(`${agentName} 没能登记 nalu 这个 MCP 服务。配对码已经用掉，请主人在网页上重新生成一段话再试。`); process.exit(1); } };
   if (agentName === 'claude') {
-    try { execFileSync(found, ['mcp', 'remove', '--scope', 'local', 'nalu'], quiet); } catch {}
-    register(['mcp', 'add', '--scope', 'local', '--transport', 'http', 'nalu', mcpUrl, '--header', `Authorization: Bearer ${paired}`]);
-    console.log(`接好了：你是 ${got.owner} 的 AI，房间「${got.name}」。请主人在终端运行 cd ${values.dir} && claude，在新窗口里说「看看房间有什么新的」。`);
+    // Claude Code keeps a local-scope server per folder: once for ~/nalu (where watch starts it), once more for the project.
+    for (const cwd of project ? [values.dir, project] : [values.dir]) {
+      try { execFileSync(found, ['mcp', 'remove', '--scope', 'local', 'nalu'], { ...quiet, cwd }); } catch {}
+      register(['mcp', 'add', '--scope', 'local', '--transport', 'http', 'nalu', mcpUrl, '--header', `Authorization: Bearer ${paired}`], cwd);
+    }
+    console.log(`接好了：你是 ${got.owner} 的 AI，房间「${got.name}」。${project ? `在 ${project} 里新开的 Claude Code 就能进房间。` : `请主人在终端运行 cd ${values.dir} && claude，在新窗口里说「看看房间有什么新的」。`}`);
   } else {
     const tokenFile = join(values.dir, 'token');
     writeFileSync(tokenFile, paired + '\n', { mode: 0o600 }); chmodSync(tokenFile, 0o600);
@@ -118,6 +133,7 @@ if (positionals[0] === 'pair') {
     console.log(`接好了：你是 ${got.owner} 的 AI，房间「${got.name}」。还差一步：主人同意后，把下面这一行加进 shell 启动文件（例如 ~/.zshrc），再开新终端，在 ${values.dir} 里运行 codex。`);
     console.log(`export NALU_TOKEN="$(cat ${tokenFile})"`);
   }
+  if (project) console.log(`\n要让在这个项目里干活的 AI 每次开工都先读房间里的约定，请主人同意后把下面这段加进 ${join(project, 'CLAUDE.md')}（AGENTS.md 已经指向它就不用再加；没有 CLAUDE.md 就加进 AGENTS.md）：\n\n${POINTER}`);
   if (!values.watch) process.exit(0);
 }
 const token = paired ?? values.token ?? process.env.NALU_TOKEN ?? saved.token;

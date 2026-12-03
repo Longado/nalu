@@ -45,12 +45,15 @@ export function inspectUpload(name: string, data: Buffer): Attachment {
   return { name, mime: 'application/octet-stream', size: data.length };
 }
 
+let popplerMissingLogged = false;
 /** Poppler reads stdin and writes stdout, so uploaded names never become paths or shell commands. */
 function poppler(command: string, args: string[], data: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = execFile(command, args, { encoding: 'buffer', timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+      // A missing PDF reader is the server owner's job to fix: it goes to the log, people just see that the PDF can't be read here.
+      if (error && (error as NodeJS.ErrnoException).code === 'ENOENT' && !popplerMissingLogged) { popplerMissingLogged = true; console.error(`PDF reading needs Poppler on this server (${command} not found).`); }
       if (error) reject(new FileError((error as NodeJS.ErrnoException).code === 'ENOENT'
-        ? '这台服务还没安装 Poppler，暂时不能读取 PDF。原文件仍可下载。'
+        ? '这份 PDF 暂时没法在这里读取，原文件可以下载。'
         : '无法读取这一页：请检查页码、PDF 是否损坏或需要密码。原文件仍可下载。'));
       else resolve(stdout);
     });

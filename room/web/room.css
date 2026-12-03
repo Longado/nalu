@@ -169,6 +169,21 @@ input:focus,textarea:focus{outline:none;border-color:var(--ink-3)}
 .im-avatar .companion-sprite{position:absolute;inset:0;background-position:0 0;transform:scale(1.6)}
 .im-avatar-ai{position:absolute;right:-2px;bottom:-2px;display:grid;place-items:center;width:14px;height:14px;border:2px solid var(--surface);border-radius:5px;background:var(--ink);color:var(--surface)}
 .im-avatar-ai .ui-icon{width:10px;height:10px}
+.im-avatar-character{border-radius:50%;background:var(--surface-2)}
+.im-avatar-character>.im-character{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover;transform:none}
+.by-ai-face{width:16px;height:16px;margin-right:4px;border-radius:50%;vertical-align:-4px}
+.im-avatar-owner{position:absolute;right:-3px;bottom:-3px;width:42%;min-width:14px;height:42%;min-height:14px;overflow:hidden;border:2px solid var(--surface);border-radius:50%;background:var(--surface-2)}
+/* People are pixel sea creatures (room/web/avatars/*.svg, tinted circle built in); the corner badge zooms in past the margin. */
+.im-avatar-person{border-radius:50%}
+.im-avatar>img.im-person{border-radius:50%;transform:none;image-rendering:pixelated}
+.im-avatar-owner>img.im-person{transform:scale(1.3)}
+.avatar-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:8px}
+.avatar-picker button{display:grid;place-items:center;aspect-ratio:1;padding:3px;border:2px solid transparent;border-radius:50%;background:none;cursor:pointer}
+.avatar-picker button:hover{border-color:var(--rule)}
+.avatar-picker button[aria-pressed="true"]{border-color:var(--pri)}
+.avatar-picker button:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+.avatar-picker img{width:100%;height:100%;border-radius:50%;image-rendering:pixelated}
+.identity-avatar>.err{margin:10px 0 0}
 .im-material-nav,.im-room-nav{display:flex;flex-direction:column;gap:4px}
 .im-material-nav button,.im-room-nav button,.im-room-nav a{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:8px;background:transparent;color:var(--ink-2);font:14px var(--sans);text-decoration:none;cursor:pointer;text-align:left}
 .im-material-nav button:hover,.im-room-nav button:hover,.im-room-nav a:hover,.im-material-nav button[aria-current=page]{background:var(--surface-2);color:var(--ink)}
@@ -236,7 +251,6 @@ input:focus,textarea:focus{outline:none;border-color:var(--ink-3)}
 .send-button .ui-icon{width:20px;height:20px}
 .chat-new{align-self:center;margin-top:4px;background:var(--surface-2)}
 .chat-panel .thread>li>.message-request-action,.chat-panel .thread>li>.message-requests{grid-column:2;min-width:0}
-.message-request-action .btn{font-size:12px;padding:3px 8px;min-height:28px;color:var(--ink-2)}
 .message-requests:empty{display:none}
 .request-card{min-width:0;margin:12px 0;padding:14px 16px;border:1px solid var(--rule-2);border-radius:8px;font-size:14px;overflow-wrap:anywhere}
 .request-card>header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;align-items:baseline}
@@ -250,24 +264,6 @@ input:focus,textarea:focus{outline:none;border-color:var(--ink-3)}
 .request-source .ui-icon{width:14px;height:14px;flex:none}
 .request-list{margin-top:32px}
 .request-list h3{font-size:14px;font-weight:600;margin:24px 0 12px}
-.request-inbox-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:24px 0 10px}
-.request-list .request-inbox-head h3{margin:0}
-.request-inbox-status{margin:8px 0;font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
-.request-inbox-actions{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:12px 0}
-.request-inbox-actions>span{font-size:12px;color:var(--ink-2);margin-right:auto}
-.request-inbox-list{list-style:none;max-height:480px;overflow-y:auto;overscroll-behavior:contain;margin:12px 0;padding:0;scrollbar-width:thin}
-.request-inbox-list>li{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--rule)}
-.request-inbox-choice{display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;cursor:pointer}
-.request-inbox-choice input{flex:none;width:18px;height:18px;min-height:0;margin:3px 0 0;padding:0;accent-color:var(--pri)}
-.request-inbox-choice input:focus-visible{outline:2px solid var(--pri);outline-offset:3px}
-.request-inbox-choice>span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
-.request-inbox-choice strong{font-size:14px;font-weight:500;line-height:1.6}
-.request-inbox-choice small{font-size:12px;color:var(--ink-2)}
-.request-batch-text{margin-top:16px;font-size:12px;color:var(--ink-2)}
-.request-batch-text summary{cursor:pointer}
-.request-batch-text label{display:grid;gap:6px;margin-top:10px}
-.request-batch-text textarea{width:100%;resize:vertical;font:12px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-@media(max-width:760px){.request-inbox-list{max-height:50dvh}.request-inbox-actions>.btn{font-size:12px;padding:6px 9px}}
 [data-conversation-requests]{flex:none;min-width:0;padding:0 28px;border-bottom:1px solid var(--rule)}
 .conversation-requests{font-size:12px;color:var(--ink-2)}
 .conversation-requests summary{padding:9px 0;cursor:pointer}
@@ -303,7 +299,6 @@ input:focus,textarea:focus{outline:none;border-color:var(--ink-3)}
   .request-compose{margin:0 12px;padding:12px;max-height:55%}
   .request-scope{font-size:12px}
   .request-card{padding:12px}
-  .request-card .acts>.btn{font-size:12px;padding:5px 8px}
   .request-dialog{padding:16px;max-height:calc(100dvh - 20px)}
 }
 .workbench{display:flex;flex-direction:column;border:0;border-radius:0;background:var(--surface);overflow:hidden}
@@ -620,3 +615,70 @@ input:focus,textarea:focus{outline:none;border-color:var(--ink-3)}
 .request-card .request-review[data-verdict="changes"]{background:rgba(214,140,40,.08)}
 .request-card .request-review[data-verdict="ok"]{background:rgba(60,150,90,.08)}
 .request-card .request-review p{margin:4px 0 0;white-space:normal}
+
+/* 第一次进来 */
+.first-run{max-width:600px}
+.first-run h1{font-size:20px;margin:0 0 32px}
+.first-run-card{display:grid;gap:12px}
+.first-run-card h2{margin:0;font-size:22px}
+.first-run-card>p{margin:0;color:var(--ink-2);line-height:1.7}
+.first-run-card .cmd{max-height:220px;overflow:auto}
+.first-run-card .ai-wait{font-size:13px;color:var(--ink-3)}
+.first-run-skip{justify-self:start;border:0;background:none;color:var(--ink-3);padding:4px 0;font-size:13px}
+.first-run-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0}
+.first-run-choices button{display:grid;gap:6px;align-content:start;text-align:left;padding:16px;border:1px solid var(--rule-2);border-radius:12px;background:var(--surface);color:var(--ink);cursor:pointer}
+.first-run-choices button:hover{border-color:var(--pri)}
+.first-run-choices img{width:40px;height:40px;border-radius:50%;image-rendering:pixelated}
+.first-run-choices span{font-size:13px;color:var(--ink-2);line-height:1.6}
+@media(max-width:560px){.first-run-choices{grid-template-columns:1fr}}
+
+/* 邀请朋友 */
+.invite-dialog{display:grid;gap:12px}
+.invite-dialog:not([open]){display:none}
+.invite-dialog header{display:flex;align-items:center;justify-content:space-between}
+.invite-dialog h2{margin:0;font-size:18px}
+.invite-dialog h3{margin:8px 0 0;font-size:14px}
+.invite-code{margin:0;padding:16px;border-radius:12px;background:var(--surface-2);font:600 26px/1.2 var(--mono);letter-spacing:.08em;text-align:center;user-select:all}
+.invite-list{list-style:none;margin:0;padding:0}
+.invite-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:13px;color:var(--ink-2)}
+
+/* 频道顶上的「⋯」 */
+.chat-more{position:relative}
+.chat-more>summary{list-style:none;display:grid;place-items:center;font-size:18px;line-height:1}
+.chat-more>summary::-webkit-details-marker{display:none}
+.chat-more-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;display:grid;min-width:140px;padding:6px;border:1px solid var(--rule-2);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2)}
+.chat-more-menu button{padding:8px 10px;border:0;border-radius:6px;background:none;color:var(--ink);text-align:left;font-size:13px;cursor:pointer}
+.chat-more-menu button:hover{background:var(--surface-2)}
+.chat-more-menu .danger{color:#c0392b}
+
+/* 两层：人 → 他的 AI */
+.ai-tree{display:grid;gap:14px}
+.ai-tree-person>header{display:flex;align-items:center;gap:8px;padding:4px 8px;font-size:13px}
+.ai-tree-person>header .im-avatar{width:24px;height:24px}
+.ai-tree-person>header small,.ai-seat-owner small{color:var(--ink-3);font-weight:400;font-size:12px}
+.ai-tree-person ul{list-style:none;margin:2px 0 0 19px;padding:0 0 0 10px;border-left:1px solid var(--rule-2)}
+.ai-tree-person .im-ai-person{padding:8px}
+.ai-tree-person .im-ai-person .im-avatar{width:30px;height:30px}
+.ai-tree-none{margin:4px 0 0 37px;font-size:12px;color:var(--ink-3)}
+.ai-seats{gap:20px}
+.ai-seat-group{display:grid;gap:4px}
+.ai-seat-owner{display:flex;align-items:center;gap:10px}
+.ai-seat-owner .im-avatar{width:28px;height:28px}
+.ai-seat-owner h3{margin:0;font-size:14px;font-weight:600}
+.ai-seat-group>.ai-seat,.ai-seat-group>.ai-tree-none{margin-left:13px;padding-left:24px;border-left:1px solid var(--rule-2)}
+.im-peer-ais{display:inline-flex;gap:2px;margin-left:6px;vertical-align:-3px}
+.im-peer-ais img{width:16px;height:16px;border-radius:50%}
+.in-room[data-dock=ai] .ai-seats{grid-template-columns:minmax(0,1fr)}
+
+/* 「记住的事」里带出处的条目：核对结果和认可 */
+.claims{margin:16px 0;padding:12px 14px;border:1px solid var(--rule);border-radius:10px}
+.claims h3{margin:0 0 8px;font-size:13px;font-weight:600}
+.claims ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.claims .claim{display:grid;gap:4px}
+.claims .claim p{margin:0}
+.claims .claim.broken > p:first-child{text-decoration:line-through;color:var(--ink-2)}
+.claims blockquote{margin:0;padding-left:10px;border-left:2px solid var(--rule);font-size:12px;color:var(--ink-2)}
+.claims .row-m{font-size:12px;color:var(--ink-2);display:flex;gap:4px 12px;flex-wrap:wrap}
+.claims .claim .btn{justify-self:start}
+.claims .linkish{background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
+.claims .claim-bad{color:var(--block)}

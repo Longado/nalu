@@ -8,7 +8,7 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/room" "$STAGE/web"
-cp "$REPO"/room/{store,server,files,ball-game,requests}.ts "$STAGE/room/"
+cp "$REPO"/room/*.ts "$STAGE/room/"  # every server module, so a new file cannot be left out
 cp -R "$REPO/room/web" "$STAGE/room/web"
 cp "$REPO/web/avatar.js" "$STAGE/web/"
 node -e '

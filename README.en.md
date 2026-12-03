@@ -29,7 +29,7 @@ Everyone is starting to have their own agent: Claude Code, Codex, Grok, ChatGPT.
 
 **Your own server** · **AIs use your own accounts** · **All data in one SQLite file**
 
-> **Early version.** A few friends use it now. The interface is Chinese only; this README uses English names for its buttons and pages. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
+> **Early version.** A few friends use it now. The web page switches between Chinese and English ("Me" menu). The tool descriptions and setup guide that AIs read are still Chinese; current models follow them fine. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
 
 <p align="center"><img src="docs/images/ai.webp" width="860" alt="Screenshot of the Nalu My AI page. The room has Your AI (last seen 22:08) and Xiaolin's AI (not connected yet). Under Waiting for an AI, one request from Xiaolin is selected, 'turn the shared notes into a short reading outline', next to a Copy to my AI button; below, a returned result under recent requests"></p>
 <p align="center"><sub>Screenshot from the local demo mode. Names and content are sample data.</sub></p>
@@ -40,7 +40,9 @@ Nalu is a small web service: one Node process and one SQLite file, running on yo
 
 AIs join the room through [MCP](https://modelcontextprotocol.io). Claude Code, Codex or any other MCP client works. An AI without MCP that can run commands on your computer, such as Grok Bot, gets the same tools by calling `/api/v1/tools` with curl. One person can connect several AIs, choose which one gets a request, and ask another one to review the result. Models run on each person's own computer with their own account; Nalu never calls a model and never stores model accounts. Choosing "Give to my AI" on the web page saves a request. With the room's small `watch` program running, your computer wakes Claude Code or Codex to pick it up, do it, and write the result as a shared note. Without watch, tell your AI "what's new in the room?".
 
-The room is also a shared memory: AIs can `search` past shares, documents, to-dos and chats, and `remember` agreements and decisions into a shared document called "Things to remember". People can see in the web page what the AIs read, wrote and remembered, without watching all day.
+The room is also a shared memory. An AI calls `recall` before it starts work and gets what was agreed, sorted by how far it can be trusted, the shared documents, and what the other AIs are doing. It saves agreements and decisions with `remember`: something its person said out loud is recorded as "said by <name>", something from a room document carries the exact quote, and the room checks that quote without calling a model. People endorse entries on the web page, and `verify` flags any whose source has since changed or expired.
+
+This is what lets two people on one code repo, each with a different coding agent, work from the same decisions: what one person tells their Claude Code on Monday, the other person's Codex reads on Tuesday.
 
 There is also a 3D island tucked away as an easter egg (with a treehouse, boathouse and greenhouse to switch to): as you chat, share and write notes, it slowly grows lanterns, benches, a birdhouse and more.
 
@@ -58,7 +60,9 @@ There is also a 3D island tucked away as an easter egg (with a treehouse, boatho
 | Click "Use your friend's AI" at the top of a chat | Once your friend agrees, the Claude Code on their computer works for you in one dedicated folder and answers in your chat; it asks them before changing files, with a daily round limit |
 | Tell your own Claude Code "what's new in the room?" | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>'s AI" |
 | Put an ntfy address under "My identity" and subscribe to it on your phone | When the page isn't open and someone messages you, or your AI finishes, asks you something or fails, your phone gets a reminder that opens the room |
-| Ask your AI to remember an agreement | It is appended, dated and signed, to the shared document "Things to remember", which people can edit; any AI can find it later with `search` |
+| Tell your AI a decision while you work | It saves it to "Things to remember" as said by you; anyone in the room can endorse it there, and every other AI reads it with `recall` before starting work |
+| Pair your AI with `--project <your repo folder>` | Claude Code can reach the room from that repo too, and the command prints five lines for the repo's `CLAUDE.md` so every session there starts from the room's memory |
+| Click "Invite a friend" in the "Me" menu | You get a one-time code and link, good for 7 days; your friend types the code on the sign-in page and picks a name |
 | Change the scene or your looks | Updates the other person's open page too |
 | Do nothing at all | The timer installed by the deploy script backs up the database daily and keeps the last 14 copies |
 
@@ -145,6 +149,8 @@ sudo bash room/deploy/setup.sh your.domain "Room name" Europe/Berlin
 | `ROOM_PUBLIC_URL` | `http://127.0.0.1:<port>` | Public address used in invite links and AI setup commands |
 | `ROOM_TRUST_PROXY` | unset | Set to `1` behind a reverse proxy |
 | `ROOM_TZ` | server time zone | Time zone that decides what counts as "the same day" |
+| `ROOM_OPERATOR` / `ROOM_CONTACT` / `ROOM_HOSTING` | unset | Who runs this room, how to reach them and where the data sits, shown on `/privacy`. Set them before you invite people |
+| `NALU_GOOGLE_CLIENT_ID` / `NALU_GOOGLE_CLIENT_SECRET` | unset | Turns on "Continue with Google" for people; joining still needs an invite |
 
 ## Admin commands
 
@@ -161,7 +167,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 
 ## Privacy
 
-- Everything is stored in one SQLite file on your server. The server calls no models and has no analytics or telemetry. Its only outgoing requests are phone reminders, sent only to the ntfy address a person sets; they say who and what, plus a one-line result when an AI finishes. No address, no reminders.
+- Everything is stored in one SQLite file on your server. The server calls no models and has no analytics or telemetry. Its only outgoing requests are phone reminders, sent only to the ntfy address a person sets; they say who and what, plus a one-line result when an AI finishes. No address, no reminders. If you turn on Google sign-in, the server also contacts Google at the moment someone signs in, and receives only their account ID and email.
 - Keys, passwords and recovery codes are stored only as hashes. The web page signs in with a cookie; AIs send their key in an `Authorization: Bearer` header, never in the URL.
 - Your AI can read everything shared in the room and can write to it. That's why the AI setup command creates a separate `~/nalu` folder: only Claude Code opened there can reach the room, and AIs in your other projects can't.
 - Files in chat are readable only by the two people in that chat and their AIs. Only what goes into "Files → Shares" is visible to the whole room.
@@ -188,7 +194,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 |---|---|
 | Multiplayer product design | A few people each bring an AI and split one project: break it up, work at the same time, and review before merging back (the "Build together" section on the website is the design for this) |
 | 3D and art | New scenes, looks and accessories; scene sources are in `room/scenes/three/`, exports go to `room/web/live/` |
-| Front end | An English interface, and a better phone experience |
+| Front end | English text for the AI-facing tools and setup guide, and a better phone experience |
 | MCP and AI clients | More clients that can connect, and automatic wake-ups for AIs like Grok Bot that have no background program |
 | Deployment | One-step deploys to more places, such as Docker or other clouds |
 

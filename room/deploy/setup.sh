@@ -36,6 +36,11 @@ ROOM_NAME="$NAME"
 ROOM_PUBLIC_URL=https://$HOST
 ROOM_TRUST_PROXY=1
 ROOM_TZ=$ROOM_TZ
+# Optional "Continue with Google" for people (see room/README.md): NALU_GOOGLE_CLIENT_ID=… NALU_GOOGLE_CLIENT_SECRET=…
+# Shown on /privacy: who runs this room, how to reach them, where the data sits. Fill these in before inviting people.
+# ROOM_OPERATOR="Your name"
+# ROOM_CONTACT=you@example.com
+# ROOM_HOSTING="one server in …"
 EOF
 
 cat > /etc/systemd/system/nalu.service <<EOF
