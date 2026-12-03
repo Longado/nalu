@@ -682,3 +682,6 @@ input:focus,textarea:focus{outline:none;border-color:var(--ink-3)}
 .claims .claim .btn{justify-self:start}
 .claims .linkish{background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 .claims .claim-bad{color:var(--block)}
+.claims.activity{margin-bottom:12px}
+.claims.activity h3:not(:first-child){margin-top:14px}
+.claims.activity li p{margin:0}

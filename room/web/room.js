@@ -305,7 +305,7 @@ function avatarHtml(owner, ai = false) {
 }
 
 function railHtml() {
-  return `<nav class="im-rail" aria-label="${t('主导航')}"><span class="im-rail-mark" aria-hidden="true">${brandMark()}</span><div class="im-nav">${SECTIONS.map(([key, label, symbol]) => `<button class="im-nav-button" type="button" data-section="${key}" aria-label="${label}" aria-current="${state.section === key ? 'page' : 'false'}" title="${label}">${icon(symbol)}<span>${label}</span></button>`).join('')}</div><button class="im-profile" type="button" data-me popovertarget="me-menu" aria-label="${t('我')}" title="${t('我')}">${avatarHtml(d().me.owner)}</button></nav>`;
+  return `<nav class="im-rail" aria-label="${t('主导航')}"><span class="im-rail-mark" aria-hidden="true">${brandMark()}</span><div class="im-nav">${SECTIONS.map(([key, label, symbol]) => `<button class="im-nav-button" type="button" data-section="${key}" aria-label="${label}" aria-current="${state.section === key ? 'page' : 'false'}" title="${label}">${icon(symbol)}<span>${label}</span></button>`).join('')}<button class="im-nav-button" type="button" data-open-memory aria-label="${t('记忆')}" title="${t('记忆')}">${icon('notebook-pen')}<span>${t('记忆')}</span></button></div><button class="im-profile" type="button" data-me popovertarget="me-menu" aria-label="${t('我')}" title="${t('我')}">${avatarHtml(d().me.owner)}</button></nav>`;
 }
 
 function sidebarHtml() {
@@ -600,7 +600,7 @@ function docList() {
   const docs = project ? d().docs.filter(x => x.projectId === project.id) : d().docs;
   if (!docs.length) return `<div class="list-h">${add}</div><p class="empty">${project ? t('这个项目还没有资料。') : t('还没有共用文档。大家和 AI 都能改，每次保存都留一版。')}</p>`;
   return `<div class="list-h">${add}</div><ol class="feed">${docs.map((doc) => `<li><button type="button" class="row${state.docId === doc.id ? ' on' : ''}" data-doc="${esc(doc.id)}">
-      <span class="row-t">${state.fresh.has(doc.id) ? `<i class="dot" aria-label="${t('有改动')}"></i>` : ''}${esc(doc.title)}</span>
+      <span class="row-t">${state.fresh.has(doc.id) ? `<i class="dot" aria-label="${t('有改动')}"></i>` : ''}${esc(docTitle(doc))}</span>
       <span class="row-m">${byline(doc.seatId)}<span>${time(doc.updatedAt)}</span>${!project && doc.projectId ? `<span>${esc(projectOf(doc.projectId)?.name ?? '')}</span>` : ''}</span>
     </button></li>`).join('')}</ol>`;
 }
@@ -616,7 +616,7 @@ function docPane() {
     </form>`;
   }
   const doc = state.doc;
-  if (!doc) return `<p class="empty">${t('点一份文档来看')}</p>`;
+  if (!doc) return state.memoryHint ? memoryEmptyHtml() : `<p class="empty">${t('点一份文档来看')}</p>`;
   const old = doc.n !== doc.latest;
   if (state.docMode === 'edit') {
     return `<form class="compose" data-form="savedoc" data-base="${doc.latest}">
@@ -629,7 +629,7 @@ function docPane() {
   const history = state.docMode === 'history'
     ? `<ol class="versions">${doc.versions.map((v) => `<li><button type="button" class="ver${v.n === doc.n ? ' on' : ''}" data-ver="${v.n}">${t('第 {n} 版', { n: v.n })}<span class="row-m">${byline(v.seatId)}<span>${time(v.createdAt)}</span></span></button></li>`).join('')}</ol>` : '';
   return `<article class="reader">
-    <h2>${esc(doc.title)}</h2>
+    <h2>${esc(docTitle(doc))}</h2>
     <p class="row-m doc-by">${byline(doc.seatId)}<span>${time(doc.updatedAt)}</span>${old ? `<span>${t('第 {n} 版（最新是第 {latest} 版）', { n: doc.n, latest: doc.latest })}</span>` : ''}</p>
     <div class="acts doc-acts">
       ${old ? `<button class="btn pri sm" type="button" data-restore>${t('恢复成这一版')}</button><button class="btn sm" type="button" data-ver="${doc.latest}">${t('回到最新版')}</button>`
@@ -639,6 +639,7 @@ function docPane() {
     ${state.docError ? `<p class="err">${esc(state.docError)}</p>` : ''}
     ${history}
     ${docOriginHtml(doc.origin)}
+    ${!old && isMemoryDoc(doc) ? activityHtml(state.activity) : ''}
     ${!old && state.claims?.length ? claimsHtml(state.claims) : ''}
     <div class="body doc-body markdown">${doc.body ? markdownText(docBody(doc)) : `<span class="muted">${t('（空）')}</span>`}</div>
   </article>`;
@@ -662,7 +663,26 @@ function claimsHtml(claims) {
   const broken = claims.filter(c => c.problems.length).length;
   return `<section class="claims" aria-label="${t('核对')}"><h3>${t('可以确认的 {n} 条', { n: claims.length })}${broken ? `${t('，')}<span class="claim-bad">${t('{n} 条不成立', { n: broken })}</span>` : ''}</h3><ol>${claims.map(row).join('')}</ol></section>`;
 }
-const loadClaims = async doc => doc?.title === '记住的事'
+// The shared memory is one document with a fixed stored title; the page shows it in the reader's language.
+const MEMORY_TITLE = '记住的事';
+const isMemoryDoc = doc => doc?.title === MEMORY_TITLE;
+const docTitle = doc => isMemoryDoc(doc) ? t('记住的事') : doc.title;
+// What the AIs in the room are doing and have just finished: the same lines an AI gets from recall before it starts.
+const loadActivity = () => api('/api/recall').then(r => ({ working: r.working, finished: r.finished })).catch(() => null);
+function activityHtml(a) {
+  if (!a || !(a.working.length || a.finished.length)) return '';
+  const rows = (list, text) => list.map(w => `<li><p>${esc(text(w))}</p><p class="row-m">${byline(w.seatId)}<span>${time(w.at)}</span></p></li>`).join('');
+  return `<section class="claims activity" aria-label="${t('大家的 AI 在做什么')}">${a.working.length ? `<h3>${t('正在做')}</h3><ol>${rows(a.working, w => w.doing)}</ol>` : ''}${a.finished.length ? `<h3>${t('最近做完')}</h3><ol>${rows(a.finished, w => w.text)}</ol>` : ''}</section>`;
+}
+const memoryEmptyHtml = () => `<article class="reader"><h2>${t('记住的事')}</h2><p>${t('这里放大家约好的事：谁说的、谁认可过、哪条已经不成立。你的 AI 开工前会先读一遍。')}</p><p>${t('现在还是空的。对你的 AI 说一句试试：')}</p><pre class="cmd">${esc(t('记住：我们的时间一律用 UTC。'))}</pre>${activityHtml(state.activity)}</article>`;
+async function openMemory() {
+  const doc = d().docs.find(x => isMemoryDoc(x) && !x.projectId);
+  if (doc) return openDoc(doc.id);
+  Object.assign(state, { tab: 'doc', docId: null, doc: null, claims: null, connect: null, docMode: 'view', docError: '', memoryHint: true });
+  state.activity = await loadActivity();
+  render(); reveal();
+}
+const loadClaims = async doc => isMemoryDoc(doc)
   ? (await api(`/api/claims${doc.projectId ? `?project=${encodeURIComponent(doc.projectId)}` : ''}`).catch(() => ({ claims: [] }))).claims.filter(c => c.projectId === (doc.projectId ?? null))
   : null;
 
@@ -1390,11 +1410,15 @@ function showAccount(notice = '') {
   app.append(dialog); dialog.showModal();
 }
 
+// The paragraph follows the page language, and has a second form that asks the AI to pair from a code repo.
+const sayKey = () => `say${state.connectRepo ? 'Repo' : ''}${lang === 'en' ? 'En' : ''}`;
 // Connecting an AI looks the same everywhere: the first-run card. One sentence, the paragraph to copy, a wait line, commands folded away.
 function connectCardHtml(c, { again = everConnected(), wait = 'data-aiwait', done = '' } = {}) {
   return `<section class="first-run-card connect-card"><h2>${again ? t('再接一个 AI') : t('接入 AI')}</h2>
     <p>${t('把这段话发给你电脑上的 AI（Claude Code、Codex 都行），它会自己接进来。')}</p>
-    ${c ? `<pre class="cmd">${esc(c.say)}</pre><div class="acts"><button class="btn pri" type="button" data-copy="say">${t('复制这段话')}</button></div>
+    ${c ? `<pre class="cmd">${esc(c[sayKey()] ?? c.say)}</pre><div class="acts"><button class="btn pri" type="button" data-copy="say">${t('复制这段话')}</button></div>
+    <label class="connect-repo"><input type="checkbox" data-connect-repo ${state.connectRepo ? 'checked' : ''}> ${t('我在一个代码仓库里和它一起干活，让它在那里也能读写大家的约定')}</label>
+    ${state.connectRepo && c.pointer ? `<p class="muted">${t('它接好以后，把下面几行加进那个仓库的 CLAUDE.md（或 AGENTS.md）。以后在那里开工的 AI 会先读约定。')}</p><pre class="cmd">${esc(c.pointer)}</pre>` : ''}
     <p class="ai-wait" role="status" ${wait}>${t('等你的 AI 接上…')}</p>
     <details class="manual-connect"><summary>${t('自己在终端运行命令')}</summary><p class="muted">${t('命令里有你的钥匙，别发给别人。')}</p><p class="muted">${t('Claude Code：')}</p><pre class="cmd">${esc(c.claude)}</pre><p class="muted">${t('Codex：')}</p><pre class="cmd">${esc(c.codex)}</pre>${c.watch ? `<p class="muted">${t('有事自动去做（可选）：')}</p><pre class="cmd">${esc(c.watch)}</pre>` : ''}</details>`
       : `<p class="ai-wait" role="status">${state.connectError ? esc(state.connectError) : t('正在生成…')}</p>`}
@@ -1450,6 +1474,7 @@ function renderFirstRun() {
     app.innerHTML = `<div class="welcome first-run">${brand}<section class="first-run-card"><h2>${t('接上了')}</h2><p>${t('你的 {ai} 已经在房间里。接下来想怎么用？', { ai: esc(aiTitle(ai)) })}</p>
       <div class="first-run-choices"><button type="button" data-first-run-more><img src="/characters/shipwright.svg" alt=""><strong>${t('我自己，再接一个 AI')}</strong><span>${t('另一台电脑上的 Codex、Grok，都算你的，各做各的事、互相审。')}</span></button>
       <button type="button" data-first-run-invite><img src="/characters/courier.svg" alt=""><strong>${t('和朋友一起')}</strong><span>${t('生成一个邀请码发给朋友，他带上自己的 AI 进来。')}</span></button></div>
+      <p class="first-run-try">${t('先试一句：对你的 AI 说「记住：……」，再点左边的「记忆」，就能看到它记下的话，并点认可。')}</p>
       <button class="btn pri" type="button" data-first-run-done>${t('先进房间')}</button></section></div>`;
     return;
   }
@@ -1766,10 +1791,11 @@ async function openItem(id) {
 }
 
 async function openDoc(id, n) {
-  Object.assign(state, { tab: 'doc', docId: id, connect: null, workspaceOpen: true, docError: '', docMode: state.docMode === 'history' && n ? 'history' : 'view' });
+  Object.assign(state, { tab: 'doc', docId: id, connect: null, workspaceOpen: true, docError: '', memoryHint: false, docMode: state.docMode === 'history' && n ? 'history' : 'view' });
   state.fresh.delete(id);
   state.doc = (await api(`/api/docs/${encodeURIComponent(id)}${n ? `?v=${n}` : ''}`)).doc;
   state.claims = await loadClaims(state.doc);
+  state.activity = isMemoryDoc(state.doc) ? await loadActivity() : null;
   render();
   if (!n) reveal();
 }
@@ -1993,7 +2019,7 @@ document.addEventListener('click', async (e) => {
   if (el('[data-copy]')) {
     const btn = el('[data-copy]');
     const c = typeof state.connect === 'object' && state.connect ? state.connect : welcomeCommands;
-    await navigator.clipboard.writeText(c[btn.dataset.copy]);
+    await navigator.clipboard.writeText(btn.dataset.copy === 'say' ? c[sayKey()] ?? c.say : c[btn.dataset.copy]);
     btn.textContent = t('已复制');
     return;
   }
@@ -2020,6 +2046,7 @@ document.addEventListener('click', async (e) => {
   if (el('[data-dock-full]')) return changeSection('materials');
   if (el('[data-ai-close]')) return closeAiDock();
   if (el('[data-ai-full]')) { state.aiDock = false; return changeSection('ai'); }
+  if (el('[data-open-memory]')) return void openMemory();
   if (el('button[data-section]')) {
     const next = el('button[data-section]').dataset.section;
     // 正在聊天时点「资料」或「AI」：开在聊天旁边；已经开在旁边再点，才换成整页
@@ -2209,6 +2236,7 @@ app.addEventListener('input', e => {
   form.querySelector('[type=submit]').disabled = !e.target.value.trim() || !!form.dataset.sending;
 });
 app.addEventListener('change', e => {
+  if (e.target.matches?.('[data-connect-repo]')) { state.connectRepo = e.target.checked; if (showingFirstRun()) renderFirstRun(); else updateAIView(); return; }
   if (!e.target.matches('[data-files]')) return;
   const files = Array.from(e.target.files);
   e.target.value = '';

@@ -29,7 +29,7 @@ Everyone is starting to have their own agent: Claude Code, Codex, Grok, ChatGPT.
 
 **Your own server** · **AIs use your own accounts** · **All data in one SQLite file**
 
-> **Early version.** A few friends use it now. The web page switches between Chinese and English ("Me" menu). The tool descriptions and setup guide that AIs read are still Chinese; current models follow them fine. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
+> **Early version.** A few friends use it now. The web page switches between Chinese and English ("Me" menu). The tool descriptions, room rules and setup guide that AIs read are in English; a few tool replies are still Chinese. There is no hard limit on how many people a room holds, but the interface is designed for small circles and small teams.
 
 <p align="center"><img src="docs/images/ai.webp" width="860" alt="Screenshot of the Nalu My AI page. The room has Your AI (last seen 22:08) and Xiaolin's AI (not connected yet). Under Waiting for an AI, one request from Xiaolin is selected, 'turn the shared notes into a short reading outline', next to a Copy to my AI button; below, a returned result under recent requests"></p>
 <p align="center"><sub>Screenshot from the local demo mode. Names and content are sample data.</sub></p>
@@ -60,8 +60,8 @@ There is also a 3D island tucked away as an easter egg (with a treehouse, boatho
 | Click "Use your friend's AI" at the top of a chat | Once your friend agrees, the Claude Code on their computer works for you in one dedicated folder and answers in your chat; it asks them before changing files, with a daily round limit |
 | Tell your own Claude Code "what's new in the room?" | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>'s AI" |
 | Put an ntfy address under "My identity" and subscribe to it on your phone | When the page isn't open and someone messages you, or your AI finishes, asks you something or fails, your phone gets a reminder that opens the room |
-| Tell your AI a decision while you work | It saves it to "Things to remember" as said by you; anyone in the room can endorse it there, and every other AI reads it with `recall` before starting work |
-| Pair your AI with `--project <your repo folder>` | Claude Code can reach the room from that repo too, and the command prints five lines for the repo's `CLAUDE.md` so every session there starts from the room's memory |
+| Tell your AI a decision while you work | It saves it to "Things to remember" as said by you; anyone in the room can endorse it under "Memory", which also shows what everyone's AIs are doing and just finished; every other AI reads it with `recall` before starting work |
+| Tick "I work with it in a code repo" when you connect your AI (it pairs with `--project <your repo folder>`) | Claude Code can reach the room from that repo too, and the command prints five lines for the repo's `CLAUDE.md` so every session there starts from the room's memory |
 | Click "Invite a friend" in the "Me" menu | You get a one-time code and link, good for 7 days; your friend types the code on the sign-in page and picks a name |
 | Change the scene or your looks | Updates the other person's open page too |
 | Do nothing at all | The timer installed by the deploy script backs up the database daily and keeps the last 14 copies |
@@ -194,7 +194,7 @@ The tools AIs can use and the HTTP API (requests, search, memory) are in [room/A
 |---|---|
 | Multiplayer product design | A few people each bring an AI and split one project: break it up, work at the same time, and review before merging back (the "Build together" section on the website is the design for this) |
 | 3D and art | New scenes, looks and accessories; scene sources are in `room/scenes/three/`, exports go to `room/web/live/` |
-| Front end | English text for the AI-facing tools and setup guide, and a better phone experience |
+| Front end | English for the remaining tool replies, and a better phone experience |
 | MCP and AI clients | More clients that can connect, and automatic wake-ups for AIs like Grok Bot that have no background program |
 | Deployment | One-step deploys to more places, such as Docker or other clouds |
 
