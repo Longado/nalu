@@ -3,7 +3,7 @@
 # Run as root on the server:  bash remove-room.sh <name>
 set -euo pipefail
 NAME="$1"; UNIT="nalu-room-$NAME"; D="/var/lib/$UNIT"
-[[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || { echo "name: lowercase letters, digits and dashes only" >&2; exit 2; }
+[[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,21}$ ]] || { echo "name: lowercase letters, digits and dashes only" >&2; exit 2; }
 test -f "/etc/$UNIT.env" || { echo "no room named $NAME" >&2; exit 1; }
 HOST="$(sed -n 's#^ROOM_PUBLIC_URL=https://##p' "/etc/$UNIT.env")"
 systemctl disable --now "$UNIT.service" "$UNIT-backup.timer" >/dev/null 2>&1 || true
@@ -26,8 +26,11 @@ PY
 caddy validate --config /etc/caddy/Caddyfile.room-remove --adapter caddyfile >/dev/null 2>&1
 mv /etc/caddy/Caddyfile.room-remove /etc/caddy/Caddyfile
 systemctl reload caddy
-rm -f "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$UNIT-backup.service" "/etc/systemd/system/$UNIT-backup.timer"
+rm -rf "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$UNIT.service.d" "/etc/systemd/system/$UNIT-backup.service" "/etc/systemd/system/$UNIT-backup.timer"
 systemctl daemon-reload
 KEPT="$D.removed-$(date -u +%Y%m%dT%H%M%SZ)"
 mv "$D" "$KEPT"; mv "/etc/$UNIT.env" "$KEPT/room.env"
+# The kept files stay owned by root from here on; the room's own user goes away with the room.
+chown -R root:root "$KEPT"; chmod 700 "$KEPT"
+! id -u "$UNIT" >/dev/null 2>&1 || userdel "$UNIT" >/dev/null 2>&1 || true
 echo "Room $NAME is closed. Its data and settings are kept in $KEPT."

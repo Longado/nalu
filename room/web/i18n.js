@@ -164,6 +164,7 @@ export const EN = {
   '可以确认的 {n} 条': ({ n }) => `${plural(n, 'item', 'items')} you can endorse`,
   '{who} 说的': 'Said by {who}',
   '记忆': 'Memory',
+  '你是用专属链接进来的。设一个密码，以后不用这条链接也能登录；设好后这条链接就失效。': 'You came in with a personal link. Set a password so you can log in without it; once you do, the link stops working.',
   '记住的事': 'Things to remember',
   '大家的 AI 在做什么': 'What everyone\'s AIs are doing',
   '正在做': 'Working on now',
@@ -646,6 +647,7 @@ export const SERVER_EN = {
   '请输入当前密码': 'Enter your current password',
   '房间里没有这个人': "That person isn't in this room",
   '提醒地址要以话题名结尾，例如 https://ntfy.sh/你起的名字': 'The reminder address must end with a topic name, e.g. https://ntfy.sh/your-topic',
+  '提醒地址要是公网上的地址': 'The reminder address must be a public address',
   // files, shares, docs, to-dos
   '单个文件不能超过 25 MB': 'Each file can be at most 25 MB',
   '内容太大': 'That is too large',

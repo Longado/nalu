@@ -492,3 +492,22 @@ test('the lines for a repo instruction file are the same on the web page and in 
   assert.equal(printed, REPO_POINTER);
   for (const tool of ['recall', 'remember', 'check_in']) assert.ok(REPO_POINTER.includes(`\`${tool}\``), tool);
 });
+
+test('a reminder address cannot point inside the machine or a private network', async (t) => {
+  const { assertPublicHost, sendNotice } = await import('../room/server.ts');
+  const resolvesTo = (...addresses: string[]) => async () => addresses.map(address => ({ address }));
+  for (const host of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '192.168.0.9', '172.20.0.1', '100.64.0.1', '0.0.0.0', '[::1]', '[fe80::1]', '[fd00::1]', '[::ffff:10.0.0.1]'])
+    await assert.rejects(assertPublicHost(host), /公网/, host);
+  await assert.rejects(assertPublicHost('inside.example', resolvesTo('93.184.216.34', '10.0.0.5')), /公网/, 'one private address among several is enough');
+  await assert.rejects(assertPublicHost('nowhere.example', resolvesTo()), /公网/, 'a name that resolves to nothing');
+  await assertPublicHost('93.184.216.34');
+  await assertPublicHost('ntfy.example', resolvesTo('93.184.216.34', '2606:2800:220:1:248:1893:25c8:1946'));
+  await assert.rejects(sendNotice('http://127.0.0.1:4300/topic', 'http://room.test', { title: 't', body: 'b' }), /公网/);
+
+  const { room, base, web } = await setup(t);
+  const mia = await web(room.invite('Mia', ['human']).human);
+  const refused = await mia('/api/account/notify', { method: 'POST', body: JSON.stringify({ url: 'http://169.254.169.254/computeMetadata/v1' }) });
+  assert.equal(refused.status, 400);
+  assert.equal((await (await mia('/api/room')).json() as any).account.notifyUrl ?? null, null, 'a refused address is not saved');
+  assert.ok(base);
+});

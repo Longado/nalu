@@ -147,7 +147,7 @@ sudo bash room/deploy/setup.sh 你的域名 房间名 Asia/Shanghai
 bash room/deploy/add-room.sh <名字> <域名> "<房间名>"
 ```
 
-它会建好独立的数据库、端口、HTTPS 站点和每日备份，并打印给第一个人的一次性邀请链接。`bash room/deploy/remove-room.sh <名字>` 关掉一个房间，数据会挪到一旁保留。每次部署都会重启这些房间，让它们用上新代码。
+它会建好独立的数据库、端口、HTTPS 站点和每日备份，并打印给第一个人的一次性邀请链接。每个房间用自己的系统用户运行，带 `room/deploy/isolation.conf` 里的限制：内存、CPU 和进程数有上限，不能访问内网地址，没有任何特权。一个房间读不到另一个房间的数据，出问题的房间可以单独停掉。`bash room/deploy/remove-room.sh <名字>` 关掉一个房间，数据会挪到一旁保留。每次部署都会重启这些房间，让它们用上新代码。
 
 ### 设置
 

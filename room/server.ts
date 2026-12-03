@@ -6,6 +6,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, createHash, randomUUID, randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { BlockList, isIP } from 'node:net';
+import { lookup } from 'node:dns/promises';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -24,6 +26,8 @@ export interface RoomConfig {
   name: string; publicUrl: string; trustProxy: boolean; google?: GoogleConfig;
   /** Who runs this room, how to reach them and where the data sits: shown on /privacy. Each room's operator sets their own. */
   operator?: string; contact?: string; hosting?: string; hostingZh?: string;
+  /** Let reminder addresses point inside a private network: for a room on a LAN with its own ntfy. Off by default. */
+  notifyPrivate?: boolean;
 }
 
 const MAX_BODY = 512 * 1024;
@@ -783,13 +787,33 @@ const passwordBody = z.object({ password: passwordField, currentPassword: z.stri
 // ---------- 提醒 ----------
 
 /** Posts one reminder to an ntfy topic address such as https://ntfy.sh/some-topic (JSON publish keeps Chinese titles intact). */
-export async function sendNotice(url: string, publicUrl: string, notice: Pick<Notice, 'title' | 'body'>) {
+// A reminder address is typed by a user and the server then requests it: without a check, a logged-in person could
+// point the room at this machine, its neighbours on the private network, or the cloud's metadata address.
+const INTERNAL = new BlockList();
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]] as const) INTERNAL.addSubnet(net, bits, 'ipv4');
+for (const [net, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) INTERNAL.addSubnet(net, bits, 'ipv6');
+const internalAddress = (address: string) => {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+  const ip = mapped ?? address;
+  return INTERNAL.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4');
+};
+/** Refuses a host that is, or resolves to, an address inside this machine or a private network. */
+export async function assertPublicHost(hostname: string, resolve: (host: string) => Promise<{ address: string }[]> = host => lookup(host, { all: true })) {
+  const host = hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host) ? [{ address: host }] : await resolve(host).catch(() => []);
+  if (!addresses.length || addresses.some(a => internalAddress(a.address))) throw new InputError('提醒地址要是公网上的地址');
+}
+
+export async function sendNotice(url: string, publicUrl: string, notice: Pick<Notice, 'title' | 'body'>, allowPrivate = false) {
   const target = new URL(url);
   const parts = target.pathname.split('/').filter(Boolean);
   const topic = parts.pop();
   if (!topic) throw new InputError('提醒地址要以话题名结尾，例如 https://ntfy.sh/你起的名字');
   target.pathname = `/${parts.join('/')}`;
-  const res = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+  // Checked on every send, not only when the address is saved: the name could point somewhere else by now.
+  // A redirect is refused for the same reason, it would lead past the check.
+  if (!allowPrivate) await assertPublicHost(target.hostname);
+  const res = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000), redirect: 'error',
     body: JSON.stringify({ topic, title: notice.title, message: notice.body, click: publicUrl, tags: ['nalu'] }) });
   if (!res.ok) throw new Error(`提醒服务返回 ${res.status}`);
 }
@@ -808,7 +832,7 @@ export function createRoomServer(room: Room, cfg: RoomConfig, root = ROOT, deps:
     if (!url) return;
     const seat = room.seat(notice.seatId);
     if (notice.kind !== 'request' && seat?.lastSeen && Date.now() - Date.parse(seat.lastSeen) < 60_000) return;
-    sendNotice(url, cfg.publicUrl, notice).catch((error) => console.error(`提醒没发出去：${error.message}`));
+    sendNotice(url, cfg.publicUrl, notice, cfg.notifyPrivate).catch((error) => console.error(`提醒没发出去：${error.message}`));
   };
   const rawFiles = new Map(Object.entries(STATIC).filter(([p, [f]]) => !(p in OPTIONAL_STATIC) || existsSync(join(root, f))).map(([p, [f]]) => {
     const bytes = readFileSync(join(root, f));
@@ -1401,7 +1425,8 @@ export function createRoomServer(room: Room, cfg: RoomConfig, root = ROOT, deps:
       }
       if (path === '/api/account/notify' && post) {
         const { url } = parse(notifyBody, await readJson(req));
-        if (url) sendNotice(url, cfg.publicUrl, { title: 'Nalu 提醒已接上', body: '以后有人给你发消息、你的 AI 做完或在问你，会发到这里。' }).catch((error) => console.error(`提醒没发出去：${error.message}`));
+        if (url && !cfg.notifyPrivate) await assertPublicHost(new URL(url).hostname); // refused before it is saved, so the person sees why
+        if (url) sendNotice(url, cfg.publicUrl, { title: 'Nalu 提醒已接上', body: '以后有人给你发消息、你的 AI 做完或在问你，会发到这里。' }, cfg.notifyPrivate).catch((error) => console.error(`提醒没发出去：${error.message}`));
         room.setNotifyUrl(me.id, url || null);
         return send(res, 200, { notifyUrl: url || null });
       }
@@ -1524,6 +1549,7 @@ export function configFromEnv(env = process.env): RoomConfig & { db: string; por
     host: env.ROOM_HOST ?? '127.0.0.1',
     google: googleFromEnv(env),
     operator: env.ROOM_OPERATOR?.trim() || undefined, contact: env.ROOM_CONTACT?.trim() || undefined, hosting: env.ROOM_HOSTING?.trim() || undefined, hostingZh: env.ROOM_HOSTING_ZH?.trim() || undefined,
+    notifyPrivate: env.ROOM_NOTIFY_PRIVATE === '1',
   };
 }
 
@@ -1552,6 +1578,7 @@ const USAGE = `用法：
   node room/server.ts serve              启动（环境变量 ROOM_DB ROOM_PORT ROOM_HOST ROOM_NAME ROOM_PUBLIC_URL ROOM_TRUST_PROXY ROOM_TZ，隐私页上的 ROOM_OPERATOR ROOM_CONTACT ROOM_HOSTING ROOM_HOSTING_ZH，可选 NALU_GOOGLE_CLIENT_ID NALU_GOOGLE_CLIENT_SECRET）
   node room/server.ts link               生成一次性邀请链接：对方打开后自己填名字进来
   node room/server.ts invite <名字>      直接给某人开座位并打印钥匙；已有的人会换新钥匙
+  node room/server.ts account <login name>   open an account for one person and print their personal entry link; they connect their AI from the web page. For someone who already has one, makes a new link and ends the old one
   node room/server.ts revoke <名字>      收回这个人的全部钥匙
   node room/server.ts seats              列出座位
   node room/server.ts backup <目录>       把整个库存一份到目录（每天一份，留最近 14 份）
@@ -1565,6 +1592,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     createRoomServer(room, cfg).listen(cfg.port, cfg.host, () => console.error(`房间已打开：http://${cfg.host}:${cfg.port}（对外地址 ${cfg.publicUrl}）`));
   } else if (cmd === 'link') {
     console.log(`${cfg.publicUrl}/welcome?c=${room.createLink()}`);
+  } else if (cmd === 'account' && args[0]) {
+    // The link signs that one person in, as often as they like, until they set a password in Settings: then it stops working.
+    const { human } = room.invite(args[0], ['human']);
+    console.log(`${cfg.publicUrl}/join?k=${human}`);
   } else if (cmd === 'invite' && args[0]) {
     console.log(inviteText(cfg, args[0], room.invite(args[0])));
   } else if (cmd === 'revoke' && args[0]) {
