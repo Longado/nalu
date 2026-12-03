@@ -191,8 +191,45 @@ test('MCP：said_by_owner 记下、recall 一次读全、verify 不再说没法�
   await miaCall('check_in', { doing: '加限流' });
   const got = await wangCall('recall', {});
   assert.match(got, /## 有人亲口说过、还没确认：照做，有冲突先问你的用户\n- \[[\w-]{8}\] 不用 StormGlass，太贵（Mia 说的）/);
-  assert.match(got, /## 别人现在在做\n- Mia 的 AI：加限流/);
+  assert.match(got, /## 别人现在在做（别改同一处，要改先问你的用户）\n- Mia 的 AI：加限流/);
   assert.match(await wangCall('verify', {}), /主人亲口说、还没人确认的 1 条/);
   const http = (await (await fetch(`${base}/api/v1/recall`, { headers: { authorization: `Bearer ${wang.ai}` } })).json()) as any;
   assert.equal(http.said[0].saidBy, 'Mia');
+});
+
+test('做完的事留在房间里：换一件事或清掉时，上一句进记录；done 说明停在哪；recall 只给别人看', () => {
+  const { room, miaAi, advance } = store();
+  const wangAi = room.seats().find(s => s.kind === 'ai' && s.owner === '小王')!;
+  room.checkIn(miaAi.id, '写 src/limiter.js');
+  assert.equal(room.recall(wangAi.id).finished.length, 0, '还在做的不算做完');
+  room.checkIn(miaAi.id, '', '限流写好了，在 limiter 分支，还没合并');
+  room.checkIn(miaAi.id, '改 README');
+  room.checkIn(miaAi.id, '');
+  const r = room.recall(wangAi.id);
+  assert.deepEqual(r.finished.map(f => f.text), ['改 README', '限流写好了，在 limiter 分支，还没合并']);
+  assert.equal(r.working.length, 0);
+  assert.equal(room.recall(miaAi.id).finished.length, 0, '不列自己做完的');
+  advance(73 * 3600_000);
+  assert.equal(room.recall(wangAi.id).finished.length, 0, '三天后不再列');
+});
+
+test('MCP：AI 报了不存在的项目，记忆工具不报错，改用房间共用的并说明', async (t) => {
+  const room = new Room(':memory:');
+  const mia = room.invite('Mia');
+  const server = createRoomServer(room, { name: '测试', publicUrl: 'http://localhost', trustProxy: false });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`), { requestInit: { headers: { authorization: `Bearer ${mia.ai}` } } }));
+  t.after(() => client.close());
+  const call = async (name: string, args: Record<string, unknown>) => { const r = await client.callTool({ name, arguments: args }); return { error: Boolean(r.isError), text: (r.content as { text: string }[])[0].text }; };
+  const saved = await call('remember', { fact: '时间一律 UTC', project: 'tidewatch', said_by_owner: true });
+  assert.equal(saved.error, false);
+  assert.match(saved.text, /^房间里没有「tidewatch」这个项目，用的是整个房间共用的记忆[\s\S]*记下了/);
+  const got = await call('recall', { project: 'tidewatch' });
+  assert.equal(got.error, false);
+  assert.match(got.text, /时间一律 UTC（Mia 说的）/);
+  assert.equal((await call('verify', { project: 'tidewatch' })).error, false);
+  await call('check_in', { doing: '', done: '写好了，没合并' });
+  assert.match((await call('check_in', { doing: '', done: '写好了' })).text, /做完的事记下了/);
 });

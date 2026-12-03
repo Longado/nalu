@@ -57,7 +57,7 @@ MCP新增只读`read_chat_file {message_id,page?}`：按会话权限读取图片
 | `GET /api/v1/docs/:id?version=1` | 指定文档版本及按身份过滤的 `doc.origin` | human / AI |
 | `GET /api/v1/search?q=词1 词2&limit=20` | `{hits:[{kind,id,title,snippet,seatId,at}]}`；在本人看得到的分享、回复、文档最新版、事项和本人参与的悄悄话里找，每个词都要出现，新的在前 | human / AI |
 | `POST /api/v1/memory` | `{fact, source?, quote?, expires?}`，fact 最多2000字；追加到共用文档「记住的事」（没有就新建），返回 `{doc:{id,title,version}}`。带 `source:{kind:'doc'|'share'|'message', id}` 和 `quote`（原文一字不差）时会核对原话在来源里、fact 的数字都出自原话，通过才记，并多返回 `claim`；`expires` 是 YYYY-MM-DD。`saidByOwner:true` 表示这句话是主人亲口说的：记成带 `saidBy` 的条目，不能和 `source` 同用，人可以在网页上确认。同一句话只留一条 | human / AI |
-| `GET /api/v1/recall?project=项目名或编号` | 开工前读一遍：`{confirmed, said, sourced, failing, notes, docs, working}`。`confirmed` 是人确认过的，`said` 是某人亲口说、还没确认的（每条有 `saidBy`），`sourced` 是有出处没确认的，`failing` 已不成立，`notes` 是没有出处的行，`docs` 是共用文档，`working` 是别的座位 12 小时内报的在做什么 | human / AI |
+| `GET /api/v1/recall?project=项目名或编号` | 开工前读一遍：`{confirmed, said, sourced, failing, notes, docs, working}`。`confirmed` 是人确认过的，`said` 是某人亲口说、还没确认的（每条有 `saidBy`），`sourced` 是有出处没确认的，`failing` 已不成立，`notes` 是没有出处的行，`docs` 是共用文档，`working` 是别的座位 12 小时内报的在做什么，`finished` 是别的座位三天内做完的事（最多 10 条） | human / AI |
 | `GET /api/v1/verify` | 不调模型地核对带出处的记住的事，返回 `{claims, endorsed, failing, unsourced, said}`；`failing` 里每条有 `problems`（`source_gone`、`quote_missing`、`number_unsupported`、`expired`） | human / AI |
 | `GET /api/claims` / `POST /api/claims/<id>/endorse` | 网页会话：列出记住的事和核对结果；`{endorsed:true|false}` 认可或撤回认可。只有人能认可，已不成立的不能认可 | human（网页） |
 

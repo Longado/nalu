@@ -45,7 +45,7 @@ const POINTER = `## Shared memory (Nalu)
 Decisions that the code does not show live in our Nalu room (MCP server \`nalu\`).
 - Before you start a task, call \`recall\` and follow what it returns.
 - When your user tells you a decision, a convention or a rejected option, save it with \`remember\` and \`said_by_owner: true\`, one fact per call.
-- Say what you are about to change with \`check_in\`, and clear it when you are done.
+- Say what you are about to change with \`check_in\`. When you finish, call it again with an empty \`doing\` and a \`done\` line: what you did, which branch, merged or not.
 `;
 
 // `watch.mjs gate <dir>`: Claude starts this itself, as the permission check of a friend's session (an MCP server
