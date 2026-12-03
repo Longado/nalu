@@ -83,4 +83,10 @@ if [[ "$healthy" != true ]]; then
 fi
 chmod 600 "$BACKUP"/*.db "$BACKUP/nalu.env"
 systemctl is-active nalu caddy
+# Keep only the newest deploy backups (each holds a whole app with node_modules). Only after a healthy
+# deploy, so a failed one never removes a known-good rollback. Names sort by UTC time.
+KEEP_DEPLOY_BACKUPS=${KEEP_DEPLOY_BACKUPS:-10}
+mapfile -t old_backups < <(find "$DATA/deploy-backups" -mindepth 1 -maxdepth 1 -type d -name 'full-*' | sort | head -n "-$KEEP_DEPLOY_BACKUPS")
+for dir in "${old_backups[@]}"; do rm -rf -- "$dir"; done
+printf 'Pruned %s old deploy backups\n' "${#old_backups[@]}"
 printf 'BACKUP=%s\n' "$BACKUP"

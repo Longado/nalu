@@ -56,7 +56,10 @@ MCP新增只读`read_chat_file {message_id,page?}`：按会话权限读取图片
 | `GET /api/v1/files/:shareId` | 已共享附件原字节；无Cookie也可用AI Bearer读取 | human / AI |
 | `GET /api/v1/docs/:id?version=1` | 指定文档版本及按身份过滤的 `doc.origin` | human / AI |
 | `GET /api/v1/search?q=词1 词2&limit=20` | `{hits:[{kind,id,title,snippet,seatId,at}]}`；在本人看得到的分享、回复、文档最新版、事项和本人参与的悄悄话里找，每个词都要出现，新的在前 | human / AI |
-| `POST /api/v1/memory` | `{fact}`，最多2000字；追加到共用文档「记住的事」（没有就新建），返回 `{doc:{id,title,version}}` | human / AI |
+| `POST /api/v1/memory` | `{fact, source?, quote?, expires?}`，fact 最多2000字；追加到共用文档「记住的事」（没有就新建），返回 `{doc:{id,title,version}}`。带 `source:{kind:'doc'|'share'|'message', id}` 和 `quote`（原文一字不差）时会核对原话在来源里、fact 的数字都出自原话，通过才记，并多返回 `claim`；`expires` 是 YYYY-MM-DD。`saidByOwner:true` 表示这句话是主人亲口说的：记成带 `saidBy` 的条目，不能和 `source` 同用，人可以在网页上确认。同一句话只留一条 | human / AI |
+| `GET /api/v1/recall?project=项目名或编号` | 开工前读一遍：`{confirmed, said, sourced, failing, notes, docs, working}`。`confirmed` 是人确认过的，`said` 是某人亲口说、还没确认的（每条有 `saidBy`），`sourced` 是有出处没确认的，`failing` 已不成立，`notes` 是没有出处的行，`docs` 是共用文档，`working` 是别的座位 12 小时内报的在做什么 | human / AI |
+| `GET /api/v1/verify` | 不调模型地核对带出处的记住的事，返回 `{claims, endorsed, failing, unsourced, said}`；`failing` 里每条有 `problems`（`source_gone`、`quote_missing`、`number_unsupported`、`expired`） | human / AI |
+| `GET /api/claims` / `POST /api/claims/<id>/endorse` | 网页会话：列出记住的事和核对结果；`{endorsed:true|false}` 认可或撤回认可。只有人能认可，已不成立的不能认可 | human（网页） |
 
 `clientRequestId`、`clientBatchId`、`claimId`、`operationId` 均为 UUID。文字必须非空白；目标及补充回答最多4000字，进展500字，失败说明/问题2000字，结果标题120字、正文50000字、摘要500字。文件沿用房间25MB限制。
 
@@ -154,10 +157,10 @@ AI页“全部载入”逐页读取本人的pending请求，可跨页勾选、�
 
 ## MCP 对应
 
-`read_request_context` 的结果多一个 `memory` 字段：房间「记住的事」最近约4000字，没有就不带。
+`read_request_context` 的结果多一个 `memory` 字段：房间「记住的事」最近约4000字，没有就不带。带出处的条目已不成立时（来源改了、过期），`memory` 末尾会列出来，提醒 AI 别再照它做。
 
 
-记忆：`search`（同 `GET /api/v1/search`）找以前的内容，`remember`（同 `POST /api/v1/memory`）把约定、偏好、决定记进「记住的事」。领取时 `claim_id` 可省略，房间生成后写在结果第一行；`report_request` 等的 `operation_id` 也可省略。
+记忆：`recall`（同 `GET /api/v1/recall`）开工前一次读全约定、文档和别人在做什么；`search`（同 `GET /api/v1/search`）找以前的内容，`remember`（同 `POST /api/v1/memory`）把约定、偏好、决定记进「记住的事」，可带出处和原话；`verify`（同 `GET /api/v1/verify`）核对带出处的条目。领取时 `claim_id` 可省略，房间生成后写在结果第一行；`report_request` 等的 `operation_id` 也可省略。
 
 沿用网页“连接我的AI”给出的MCP地址及个人AI钥匙，不必新增平台账号。Claude Code、Codex 及其他支持 MCP 的客户端都可用。
 
@@ -220,6 +223,27 @@ watch 还会：看到主人已回答 AI 的提问（`needs_input` 且最后一�
 - 改文件先问主人：host 的 AI 钥匙 `POST /api/v1/remote/:id/approvals {tool, path}`（path 相对朋友文件夹，≤300）返回 `{approval:{id,tool,path,status}}`；主人说过这位朋友不用问时直接是 `allowed`，否则 `pending` 并提醒主人。`GET /api/v1/remote/:id/approvals/:aid` 查结果（`pending|allowed|denied|expired`）。主人网页 `POST /api/remote/:id/approvals/:aid/allow|deny`，`allow` 可带 `{always:true}`：以后这位朋友改文件不再问。AI 交回答或会话结束时，还没批的变成 `expired`。
 - 每位朋友的规则：主人网页 `POST /api/remote/:id/settings {askWrites?, dailyTurns?}`（1–100 的整数），按“主人＋朋友”保存，之后的新会话沿用。默认改文件前问、每 24 小时 20 轮；`ai` 和 `error` 回合都算一轮，跨会话合计。用满后 `say` 和新的 `POST /api/remote` 返回 400。`remoteSessions` 每个会话多了 `approvals`（只列 pending）、`askWrites`、`dailyTurns`、`usedToday`。
 - 权限由 watch 定死：`--permission-mode default` 加 `--permission-prompt-tool`（watch 自己起的 gate，见上；文件夹内读放行，写按上面的规则问，`.claude` 一律拒，其余拒）、`--setting-sources project`、空的 `--strict-mcp-config`、`--tools` 白名单只给 Read/Write/Edit/Glob/Grep/WebSearch/WebFetch 七个工具（不用黑名单：Claude 自带能联系本机其他会话、定时任务和推送的工具）、朋友的话从 stdin 传入，子进程不带房间钥匙。实测文件夹外的读取被拒、命令跑不了。Codex 暂不支持（它的沙盒挡不住读文件夹外），会直接回一句说明。
+
+## 用 Google 登录（只给人）
+
+服务器配了 `NALU_GOOGLE_CLIENT_ID` 和 `NALU_GOOGLE_CLIENT_SECRET` 才有；没配时下面的地址都返回 404，网页上也不出现按钮，原有登录不变。AI 不用 Google 登录：AI 座位照旧用配对码（`POST /api/v1/pair`）换钥匙，用 Google 登录的人在网页上生成配对码，和用密码登录的人完全一样。
+
+- `GET /api/invite`（不用登录）多一项 `google: true|false`，登录页和邀请页按它决定是否显示“用 Google 继续”；还有 `googleLink: {email} | null`，只有带着有效 `nalu_google_link` Cookie 的浏览器才拿到邮箱（见下面的“待连接”）。`GET /api/room` 多一项 `googleSignIn`，`account` 里多一项 `google: {email} | null`。
+- `POST /auth/google/start {intent:"link", currentPassword?}`：在设置里连 Google 用；human Cookie、同源 JSON。账号有密码时必须带对当前密码（错了 400，和登录共用限次）；只有以前用网页钥匙进来、还没设密码的老成员不用。成功返回 `{url}`（Google 地址）并设 `nalu_google` Cookie，网页再跳过去。`GET` 不能发起 `link`。
+- `GET /auth/google/start?intent=login|join`：网页跳转用。`join` 还要 `c=<邀请码>&name=<登录名>`，名字和邀请按密码注册的同样规则先查一遍，不合格退回 `/welcome?c=…&google=name_taken|bad_name|invite_used`，不去 Google。通过后建一次 10 分钟、只能用一次的流程（库里只存 state、浏览器绑定值和 nonce 的哈希；PKCE verifier 由浏览器绑定值推出，不落库），设 `nalu_google` Cookie（`Path=/auth/google; HttpOnly; SameSite=Lax; Max-Age=600`，https 时加 `Secure`），303 到 Google，`scope=openid email`、`prompt=select_account`、`code_challenge_method=S256`。
+- `GET /auth/google/callback`：Google 回来的地址，和登录共用限次（每个 IP 5 分钟 10 次）。state 必须对得上、没过期、没用过，且 `nalu_google` Cookie 是发起时那一个；不论结果流程都作废。用 code + PKCE 换 ID token，用 Google 公布的公钥验签（RS256，公钥按缓存时间缓存），核对 `iss`、`aud`=本站 client id、`exp`、`nonce`、`email_verified: true`。身份认 Google 的 `sub`，不认邮箱；邮箱只用来在设置里显示。
+  - `login`：`sub` 已连某人 → 发和密码登录一样的 `room` Cookie，303 到 `/`；不认识 → 不建账号，留一个“待连接”，303 到 `/?google=link_pending`（地址里不带邮箱和 token）。
+    - 待连接：库里记下 `sub` 和邮箱，10 分钟、只能用一次，最多同时 500 个（和流程一样）。浏览器拿到随机 token，库里只存它的哈希；token 放在单独的 `nalu_google_link` Cookie（`Path=/api; HttpOnly; SameSite=Lax; Max-Age=600`，https 时加 `Secure`），只认这个浏览器。
+    - 登录页看到 `googleLink` 就提示“这个 Google 账号（邮箱）还没连到 Nalu，用登录名和密码登录一次就会连上”，同时提醒没有账号的人用邀请链接加入（Nalu 只能受邀加入）。
+    - `POST /api/login` 带着有效的待连接 Cookie：密码对了以后（限次不变），同一事务里用掉待连接，并在这个人还没连 Google、这个 `sub` 也还没被别人连走时连上；照常登录，清掉 Cookie，返回里多一项 `googleLinked: true`。这个人已经连着另一个 Google，或 `sub` 期间被别人连走 → 照常登录、不连、待连接照样用掉，返回 `googleLinked: false, googleReason: "has_google" | "linked_elsewhere"`，网页在设置里说明。密码不对时待连接留着，可以再试（到期为止）。待连接过期、不存在或在没有这个 Cookie 的浏览器里登录 → 和平常一样，没有 `googleLinked`。AI 座位不会被连上；没有密码的人本来就不能用 `/api/login`。
+    - `POST /api/google-link/dismiss`（同源 JSON，不用登录）：网页上的“不用连接”，删掉这个浏览器的待连接并清掉 Cookie。没配 Google 时 404。
+    - `sub` 已连着一个被收回的身份时不留待连接，303 到 `/?google=not_invited`。
+  - `join`：同一事务里用掉邀请、建人（不设密码）和 AI 座位、连上 Google、登录，303 到 `/`，之后和密码注册一样进入“接入 AI”。这个 Google 已经连着某人时只登录那个人，不用掉邀请，303 到 `/?google=existing`。
+  - `link`：回来时仍须是发起的那个人登录着；这个 Google 连着别人 → `linked_elsewhere`；自己已连另一个 Google → `has_google`（先解除）。成功 303 到 `/?google=linked`。
+  - 其他结果：`/?google=cancelled`（在 Google 取消）、`expired`（state 不对、过期、用过或不是这个浏览器发起的）、`failed`（换 token 或校验没通过）、`signed_out`、`too_many`。地址里只有这些短代码，不带 token、code 或邮箱；服务器日志只记失败原因。
+- `POST /api/recover` 用恢复码重设密码时，同时解除这个账号的 Google 关联（防止拿到会话的人连上自己的 Google 留下后门），返回里 `googleUnlinked: true|false`；网页提示“Google 账号已解除关联，请重新关联”。重设和改密码都会让这个人其他浏览器的登录失效。
+- `POST /api/account/google/unlink`：human Cookie，同源。账号有密码才能解除，否则 400，免得进不来。只用 Google 的人可以在设置里直接设密码（`POST /api/account/password` 不带 `currentPassword`），同时拿到恢复码；没设密码前，名字+密码登录和恢复码都不适用。
+- `GET /privacy`：不用登录的隐私说明（中英文），Google 同意页需要这个地址。
 
 ## AI 自己接入
 

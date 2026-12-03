@@ -2,15 +2,16 @@
 // 这里只存放房间里的人主动放进来的东西。
 // 钥匙只存哈希；进门靠钥匙找到座位，座位决定“是谁在说话”。
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { inspectUpload, MAX_ROOM_FILE_BYTES, type Attachment, type RoomFile } from './files.ts';
+import { problemText, quoteFound, SOURCE_LABEL, unsupportedNumbers, type ClaimProblem, type ClaimSourceKind } from './claims.ts';
 
 export type SeatKind = 'human' | 'ai';
 export const SEAT_KINDS: SeatKind[] = ['human', 'ai'];
 
-export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; label?: string | null; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
+export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; label?: string | null; avatar?: string | null; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
 export interface Item { id: string; seatId: string; title: string; body: string; link: string | null; createdAt: string; replies: number; attachment?: Attachment }
 export interface Reply { id: string; itemId: string; seatId: string; body: string; createdAt: string }
 export interface DocMeta { id: string; title: string; n: number; seatId: string; updatedAt: string; createdAt: string; projectId: string | null }
@@ -24,11 +25,26 @@ export interface Task { id: string; title: string; note: string | null; status: 
 /** 岛上长出来的一件东西：key 对应网页里的图，at 是起因那天，why 说因为什么，grownAt 是它真正长出来的时候（算新不新用）。 */
 export interface Growth { key: string; at: string; why: string; grownAt: string }
 export interface Whisper { id: string; from: string; to: string; seatId: string; body: string; createdAt: string; attachment?: Attachment }
+/** A remembered sentence with the exact words it rests on. Endorsing it binds to that quote, not the whole source. */
+export interface Claim {
+  id: string; projectId: string | null; fact: string; source: { kind: ClaimSourceKind; id: string; n: number | null } | null; quote: string | null;
+  createdBy: string; createdAt: string; expiresAt: string | null; endorsedBy: string | null; endorsedAt: string | null;
+  problems: ClaimProblem[]; endorsed: boolean;
+  /** Login name of the person who said it to their AI, when the claim rests on their word and not on a room source. */
+  saidBy: string | null;
+}
+/** What an AI needs before it starts work: what was agreed, how far each part can be trusted, and what the others are doing. */
+export interface Recall {
+  confirmed: Claim[]; said: Claim[]; sourced: Claim[]; failing: Claim[]; notes: string[];
+  docs: DocMeta[]; working: { seatId: string; doing: string; at: string }[];
+}
 export interface CharacterReaction { owner: string; from: string; level: number; at: string; revision: number }
 
 /** 外面传进来的文字的上限；超过就拒收，不悄悄截断。 */
 /** 「记住」写进的那份共用文档。 */
 export const MEMORY_DOC = '记住的事';
+/** A line of that doc ends with the id of its claim, when it has one. */
+const MEMORY_LINE_ID = /\[([\w-]{8})\]\s*$/;
 /** A reply the person's own AI wrote for them. Nothing is sent until the person sends it. */
 /** A friend (guest) talking to the AI on the host's own computer, after the host said yes. */
 export interface RemoteTurn { id: string; kind: 'guest' | 'ai' | 'error'; body: string; createdAt: string }
@@ -57,6 +73,21 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 CREATE TABLE IF NOT EXISTS web_sessions (
   token_hash TEXT PRIMARY KEY, seat_id TEXT NOT NULL REFERENCES seats(id), expires_at TEXT NOT NULL
+);
+-- A person's Google sign-in. Identity is Google's stable subject (sub), never the email, which is kept only to show it.
+CREATE TABLE IF NOT EXISTS google_identities (
+  sub TEXT PRIMARY KEY, seat_id TEXT UNIQUE NOT NULL REFERENCES seats(id), email TEXT NOT NULL, created_at TEXT NOT NULL
+);
+-- A Google sign-in in progress: single use, 10 minutes. Only hashes of state, browser binding and nonce are stored.
+CREATE TABLE IF NOT EXISTS google_flows (
+  state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, nonce_hash TEXT NOT NULL,
+  intent TEXT NOT NULL CHECK (intent IN ('login','link','join')), seat_id TEXT REFERENCES seats(id), invite_hash TEXT, owner TEXT,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+-- A verified Google account that isn't linked yet, waiting for its browser to log in with a password: single use,
+-- 10 minutes. Only the hash of the browser's token is stored.
+CREATE TABLE IF NOT EXISTS google_link_pending (
+  token_hash TEXT PRIMARY KEY, sub TEXT NOT NULL, email TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS items (
   id TEXT PRIMARY KEY, seat_id TEXT NOT NULL REFERENCES seats(id), title TEXT NOT NULL, body TEXT NOT NULL, link TEXT, created_at TEXT NOT NULL
@@ -164,17 +195,44 @@ CREATE TABLE IF NOT EXISTS remote_approvals (
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES remote_sessions(id), tool TEXT NOT NULL, path TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('pending','allowed','denied','expired')), created_at TEXT NOT NULL, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS claims (
+  id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), fact TEXT NOT NULL,
+  source_kind TEXT CHECK (source_kind IN ('doc','share','message')), source_id TEXT, source_n INTEGER, quote TEXT,
+  created_by TEXT NOT NULL REFERENCES seats(id), created_at TEXT NOT NULL, expires_at TEXT,
+  endorsed_by TEXT REFERENCES seats(id), endorsed_at TEXT, said_by TEXT
+);
 CREATE TABLE IF NOT EXISTS remote_grants (
   host TEXT NOT NULL, guest TEXT NOT NULL, ask_writes INTEGER NOT NULL DEFAULT 1, daily_turns INTEGER NOT NULL DEFAULT 20, PRIMARY KEY (host, guest)
 );
 `;
 
 export class InputError extends Error {}
+/** A Google sign-in that can't go ahead; code is what the web page explains (see room/web/room.js). */
+export class GoogleSignInError extends InputError { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
+export type GoogleIntent = 'login' | 'link' | 'join';
+export interface GoogleFlow { intent: GoogleIntent; seatId: string | null; inviteHash: string | null; owner: string | null; nonceHash: string }
+const GOOGLE_FLOW_MS = 10 * 60_000;
+const MAX_GOOGLE_FLOWS = 500;
+/** What a password login did with this browser's pending Google link. */
+export type GoogleLinkResult = { linked: true } | { linked: false; reason: 'has_google' | 'linked_elsewhere' | 'ai' };
 export class ChatFileConflict extends InputError {}
+/** The thing asked for isn't there (HTTP 404). */
+export class NotFoundError extends InputError {}
+/** This seat may not do that (HTTP 403). */
+export class ForbiddenError extends InputError {}
 export const ROOM_SKINS = ['original', 'mint', 'peach', 'night', 'butter', 'blossom', 'moss', 'graphite'] as const;
 export type RoomSkin = typeof ROOM_SKINS[number];
 export const ROOM_MODELS = ['float-orb', 'shell-orb', 'closed-orb', 'rabbit-orb', 'cat-orb'] as const;
 // 房间能选的 3D 场景；加新场景只改这一行（再放进对应的 room/web/live/ 文件）。第一个是默认。
+/** People's pixel sea creatures (room/scenes/pixel_characters.py → room/web/avatars/). Append only: the default indexes into this order. */
+export const PERSON_AVATARS = ['octopus', 'crab', 'jellyfish', 'seagull', 'whale', 'turtle', 'pufferfish', 'seal', 'clownfish', 'starfish', 'hermit', 'penguin', 'manta', 'seahorse', 'shark', 'squid'] as const;
+export type PersonAvatar = typeof PERSON_AVATARS[number];
+/** Default creature for a login name: a stable hash (FNV-1a over UTF-16 units), same as room/web/room.js. */
+export const defaultAvatar = (owner: string): PersonAvatar => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < owner.length; i++) h = Math.imul(h ^ owner.charCodeAt(i), 0x01000193) >>> 0;
+  return PERSON_AVATARS[h % PERSON_AVATARS.length];
+};
 export const ROOM_SCENES = [{ id: 'island', name: '小岛' }, { id: 'treehouse', name: '树屋' }, { id: 'boathouse', name: '船屋' }, { id: 'greenhouse', name: '温室' }] as const;
 export type RoomScene = typeof ROOM_SCENES[number]['id'];
 export const ROOM_OUTFITS = ['none', 'winter', 'cape'] as const;
@@ -185,6 +243,14 @@ export const ROOM_WEAR_COLORS = ['default', 'navy', 'rust', 'sage', 'mustard', '
 export interface CharacterAppearance { owner: string; skin: RoomSkin; model: typeof ROOM_MODELS[number] | null; outfit: typeof ROOM_OUTFITS[number]; headwear: typeof ROOM_HEADWEAR[number]; neckwear: typeof ROOM_NECKWEAR[number]; eyewear: typeof ROOM_EYEWEAR[number]; wearColor: typeof ROOM_WEAR_COLORS[number] }
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+// Invite codes people type: 10 letters/digits without look-alikes (I L O 0 1), shown as XXXXX-XXXXX.
+const INVITE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const INVITE_DAYS = 7;
+const MAX_OPEN_INVITES = 10;
+export const normalizeInvite = (code: string) => {
+  const short = code.trim().toUpperCase().replace(/[\s-]/g, '');
+  return /^[A-HJKMNP-Z2-9]{10}$/.test(short) ? short : code.trim();
+};
 const shortId = () => randomUUID().slice(0, 8);
 const newToken = () => `room_${randomBytes(24).toString('base64url')}`;
 const SESSION_MS = 365 * 86400_000;
@@ -223,7 +289,7 @@ function cleanLink(v: string | null | undefined): string | null {
 }
 
 type Row = Record<string, string | number | null>;
-const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string, displayName: String(r.resolved_display_name ?? r.owner), kind: r.kind as SeatKind, label: (r.label as string | null) ?? null, doing: r.doing as string | null, doingAt: r.doing_at as string | null, lastSeen: r.last_seen as string | null, readAt: r.read_at as string | null });
+const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string, displayName: String(r.resolved_display_name ?? r.owner), kind: r.kind as SeatKind, label: (r.label as string | null) ?? null, avatar: (r.resolved_avatar as string | null) ?? null, doing: r.doing as string | null, doingAt: r.doing_at as string | null, lastSeen: r.last_seen as string | null, readAt: r.read_at as string | null });
 const itemOf = (r: Row): Item => ({ id: r.id as string, seatId: r.seat_id as string, title: r.title as string, body: r.body as string, link: r.link as string | null, createdAt: r.created_at as string, replies: Number(r.replies ?? 0), ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
 const replyOf = (r: Row): Reply => ({ id: r.id as string, itemId: r.item_id as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string });
 const whisperOf = (r: Row): Whisper => ({ id: r.id as string, from: r.from_owner as string, to: r.to_owner as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string, ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
@@ -234,7 +300,7 @@ const docMetaOf = (r: Row): DocMeta => ({ id: r.id as string, title: r.title as 
 const ITEM_SELECT = 'SELECT i.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size, (SELECT COUNT(*) FROM replies WHERE item_id = i.id) AS replies FROM items i LEFT JOIN attachments a ON a.item_id = i.id';
 const WHISPER_SELECT = 'SELECT w.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size FROM whispers w LEFT JOIN whisper_attachments a ON a.whisper_id=w.id';
 // One human profile supplies both the person's label and their AI's label, including retired authors.
-const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_display_name FROM seats s
+const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_display_name, h.avatar AS resolved_avatar FROM seats s
   LEFT JOIN seats h ON h.owner=s.owner AND h.kind='human'`;
 // 每份文档的最新一版
 const DOC_SELECT = `SELECT d.id, d.created_at, d.project_id, v.n, v.title, v.seat_id, v.created_at AS updated_at FROM docs d
@@ -284,11 +350,18 @@ ALTER TABLE seats_next RENAME TO seats;`);
     this.migrateRequestAcceptance();
     this.migratePinnedAi();
     this.migrateRequestReview();
+    this.migrateInvites();
     const seatColumns = this.db.prepare('PRAGMA table_info(seats)').all() as { name: string }[];
     if (!seatColumns.some(c => c.name === 'display_name')) this.db.exec('ALTER TABLE seats ADD COLUMN display_name TEXT');
     if (!seatColumns.some(c => c.name === 'notify_url')) this.db.exec('ALTER TABLE seats ADD COLUMN notify_url TEXT');
     if (!seatColumns.some(c => c.name === 'label')) this.db.exec('ALTER TABLE seats ADD COLUMN label TEXT');
     this.migrateManyAis();
+    // After the rebuild above, which copies a fixed column list.
+    if (!seatColumns.some(c => c.name === 'avatar')) this.db.exec('ALTER TABLE seats ADD COLUMN avatar TEXT');
+    // When a seat first called the room; the funnel counts an AI as connected from here (room/funnel.ts).
+    if (!seatColumns.some(c => c.name === 'first_seen')) this.db.exec('ALTER TABLE seats ADD COLUMN first_seen TEXT');
+    const claimColumns = this.db.prepare('PRAGMA table_info(claims)').all() as { name: string }[];
+    if (!claimColumns.some(c => c.name === 'said_by')) this.db.exec('ALTER TABLE claims ADD COLUMN said_by TEXT');
     const docColumns = this.db.prepare('PRAGMA table_info(docs)').all() as { name: string }[];
     if (!docColumns.some(c => c.name === 'project_id')) this.db.exec('ALTER TABLE docs ADD COLUMN project_id TEXT REFERENCES projects(id)');
     const columns = this.db.prepare('PRAGMA table_info(character_appearance)').all() as {name:string}[];
@@ -320,6 +393,13 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const columns = this.db.prepare('PRAGMA table_info(agent_requests)').all() as { name: string }[];
     if (!columns.length || columns.some(c => c.name === 'pinned_ai')) return;
     this.db.exec('ALTER TABLE agent_requests ADD COLUMN pinned_ai INTEGER NOT NULL DEFAULT 0');
+  }
+
+  /** Members can make invite codes from the web page: who made it, when it expires, an id to revoke it by. */
+  private migrateInvites() {
+    const columns = this.db.prepare('PRAGMA table_info(invites)').all() as { name: string }[];
+    if (columns.some(c => c.name === 'id')) return;
+    this.db.exec('ALTER TABLE invites ADD COLUMN id TEXT; ALTER TABLE invites ADD COLUMN created_by TEXT; ALTER TABLE invites ADD COLUMN expires_at TEXT');
   }
 
   /** A second AI can be asked to review the result before it counts as finished. */
@@ -387,16 +467,56 @@ ALTER TABLE seats_next RENAME TO seats;`);
   }
 
   linkUsable(code: string): boolean {
-    const r = this.db.prepare('SELECT used_at FROM invites WHERE code_hash = ?').get(hash(code)) as Row | undefined;
-    return !!r && !r.used_at;
+    return this.inviteUsable(hash(normalizeInvite(code)));
+  }
+
+  private inviteUsable(codeHash: string): boolean {
+    const r = this.db.prepare('SELECT used_at, expires_at FROM invites WHERE code_hash = ?').get(codeHash) as Row | undefined;
+    return !!r && !r.used_at && (!r.expires_at || String(r.expires_at) > this.stamp());
+  }
+
+  /** A member makes a short invite code for a friend; it works once and expires after a week. The code is shown only now. */
+  createInviteCode(seatId: string): { id: string; code: string; expiresAt: string } {
+    if (this.seat(seatId)?.kind !== 'human') throw new InputError('请用本人的网页生成邀请码');
+    const open = this.invitesBy(seatId).length;
+    if (open >= MAX_OPEN_INVITES) throw new InputError(`最多同时有 ${MAX_OPEN_INVITES} 个没用掉的邀请码，先作废几个`);
+    const code = Array.from({ length: 10 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join('');
+    const id = shortId();
+    const expiresAt = new Date(this.now().getTime() + INVITE_DAYS * 86_400_000).toISOString();
+    this.db.prepare('INSERT INTO invites (code_hash, created_at, id, created_by, expires_at) VALUES (?, ?, ?, ?, ?)').run(hash(code), this.stamp(), id, seatId, expiresAt);
+    return { id, code: `${code.slice(0, 5)}-${code.slice(5)}`, expiresAt };
+  }
+
+  /** This person's invite codes that nobody has used yet and that have not expired. */
+  invitesBy(seatId: string): { id: string; createdAt: string; expiresAt: string }[] {
+    return (this.db.prepare('SELECT id, created_at, expires_at FROM invites WHERE created_by = ? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC').all(seatId, this.stamp()) as Row[])
+      .map(r => ({ id: String(r.id), createdAt: String(r.created_at), expiresAt: String(r.expires_at) }));
+  }
+
+  revokeInvite(seatId: string, id: string): void {
+    const gone = this.db.prepare('DELETE FROM invites WHERE id = ? AND created_by = ? AND used_at IS NULL').run(id, seatId);
+    if (!gone.changes) throw new InputError('这个邀请码已经用掉或不存在');
   }
 
   /** 用邀请码进门：名字不能和房间里已有的人重复；码用过就作废。 */
   redeem(code: string, name: string): Record<SeatKind, string> {
+    return this.redeemHash(hash(normalizeInvite(code)), name);
+  }
+
+  /** The checks a new member's name and invite must pass, without spending the invite. Returns the cleaned name. */
+  checkJoin(code: string, name: string): string {
     const owner = clean(name, LIMITS.owner, '名字', true);
     if (!this.linkUsable(code)) throw new InputError('这个邀请链接已经用过或不对，找发给你的人要一个新的');
     if (this.db.prepare('SELECT id FROM seats WHERE owner=? LIMIT 1').get(owner)) throw new InputError('这个名字已经有人用了，请登录已有身份；无法登录时联系主人');
-    this.db.prepare('UPDATE invites SET used_at = ?, used_by = ? WHERE code_hash = ? AND used_at IS NULL').run(this.stamp(), owner, hash(code));
+    return owner;
+  }
+
+  private redeemHash(codeHash: string, name: string): Record<SeatKind, string> {
+    const owner = clean(name, LIMITS.owner, '名字', true);
+    if (!this.inviteUsable(codeHash)) throw new InputError('这个邀请链接已经用过或不对，找发给你的人要一个新的');
+    if (this.db.prepare('SELECT id FROM seats WHERE owner=? LIMIT 1').get(owner)) throw new InputError('这个名字已经有人用了，请登录已有身份；无法登录时联系主人');
+    const spent = this.db.prepare('UPDATE invites SET used_at = ?, used_by = ? WHERE code_hash = ? AND used_at IS NULL').run(this.stamp(), owner, codeHash);
+    if (spent.changes !== 1) throw new InputError('这个邀请链接已经用过或不对，找发给你的人要一个新的');
     return this.invite(owner);
   }
 
@@ -445,6 +565,8 @@ ALTER TABLE seats_next RENAME TO seats;`);
       this.db.prepare('UPDATE seats SET token_hash = ? WHERE id = ?').run(`revoked:${randomUUID()}`, s.id);
       this.db.prepare('DELETE FROM web_sessions WHERE seat_id = ?').run(s.id);
       this.db.prepare('DELETE FROM accounts WHERE seat_id = ?').run(s.id);
+      this.db.prepare('DELETE FROM google_identities WHERE seat_id = ?').run(s.id);
+      this.db.prepare('DELETE FROM google_flows WHERE seat_id = ?').run(s.id);
     }
     return seats.length;
   }
@@ -533,7 +655,11 @@ ALTER TABLE seats_next RENAME TO seats;`);
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
-  async recover(name: string, recoveryCode: string, password: string): Promise<{ session: string; recoveryCode: string } | null> {
+  /**
+   * Proving ownership with the recovery code also drops any Google link: one added by someone who had a session
+   * must not outlive the reset. googleUnlinked says whether one was removed, so the page can ask to link again.
+   */
+  async recover(name: string, recoveryCode: string, password: string): Promise<{ session: string; recoveryCode: string; googleUnlinked: boolean } | null> {
     const find = () => this.db.prepare(`SELECT a.seat_id FROM accounts a JOIN seats s ON s.id=a.seat_id
       WHERE s.owner=? AND a.recovery_hash=?`).get(name.replace(/\s+/g, ' ').trim(), hash(recoveryCode)) as Row | undefined;
     if (!find()) return null;
@@ -542,9 +668,150 @@ ALTER TABLE seats_next RENAME TO seats;`);
     try {
       const row = find(); // Hashing yields; recheck before consuming this one-use recovery code.
       if (!row) { this.db.exec('ROLLBACK'); return null; }
-      const result = this.savePassword(String(row.seat_id), encoded);
+      const seatId = String(row.seat_id);
+      const result = this.savePassword(seatId, encoded);
+      const googleUnlinked = this.db.prepare('DELETE FROM google_identities WHERE seat_id = ?').run(seatId).changes > 0;
+      this.db.prepare('DELETE FROM google_flows WHERE seat_id = ?').run(seatId);
+      this.db.exec('COMMIT');
+      return { ...result, googleUnlinked };
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  /** Re-checks the person's password before a sensitive change. A seat without a password has nothing to check. */
+  async confirmPassword(seatId: string, password: string): Promise<void> {
+    const encoded = this.passwordOf(seatId);
+    if (encoded && !await passwordMatches(password, encoded)) throw new InputError('原密码不对');
+  }
+
+  // ---------- Google sign-in (people only) ----------
+
+  /** Starts a 10-minute, single-use Google sign-in. Values arrive raw and are stored only as hashes. */
+  createGoogleFlow(input: { state: string; binding: string; nonce: string; intent: GoogleIntent; seatId?: string; inviteCode?: string; owner?: string }): void {
+    this.db.prepare('DELETE FROM google_flows WHERE expires_at <= ?').run(this.stamp());
+    const open = Number((this.db.prepare('SELECT COUNT(*) AS n FROM google_flows').get() as Row).n);
+    if (open >= MAX_GOOGLE_FLOWS) throw new GoogleSignInError('busy', '现在用 Google 登录的人太多，请稍后再试');
+    if (input.intent === 'link' && this.seat(input.seatId ?? '')?.kind !== 'human') throw new GoogleSignInError('ai', '只有人能用 Google 登录，AI 请用配对码');
+    if (input.intent === 'join' && (!input.inviteCode || !input.owner)) throw new InputError('缺少邀请码或名字');
+    this.db.prepare(`INSERT INTO google_flows (state_hash, binding_hash, nonce_hash, intent, seat_id, invite_hash, owner, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(hash(input.state), hash(input.binding), hash(input.nonce), input.intent,
+      input.intent === 'link' ? input.seatId! : null, input.intent === 'join' ? hash(normalizeInvite(input.inviteCode!)) : null,
+      input.intent === 'join' ? input.owner! : null, this.stamp(), new Date(this.now().getTime() + GOOGLE_FLOW_MS).toISOString());
+  }
+
+  /** Uses up the flow for this state (whatever happens next). Null when unknown, expired, or not started in this browser. */
+  takeGoogleFlow(state: string, binding: string): GoogleFlow | null {
+    const row = this.db.prepare('DELETE FROM google_flows WHERE state_hash = ? RETURNING *').get(hash(state)) as Row | undefined;
+    if (!row || String(row.expires_at) <= this.stamp()) return null;
+    const expected = Buffer.from(String(row.binding_hash)), actual = Buffer.from(hash(binding));
+    if (!timingSafeEqual(expected, actual)) return null;
+    return { intent: row.intent as GoogleIntent, seatId: (row.seat_id as string | null) ?? null, inviteHash: (row.invite_hash as string | null) ?? null, owner: (row.owner as string | null) ?? null, nonceHash: String(row.nonce_hash) };
+  }
+
+  /** The active person this Google account signs in as. */
+  seatByGoogle(sub: string): Seat | null {
+    const r = this.db.prepare(`${SEAT_SELECT} JOIN google_identities g ON g.seat_id = s.id
+      WHERE g.sub = ? AND s.kind = 'human' AND s.token_hash NOT LIKE 'revoked:%'`).get(sub) as Row | undefined;
+    return r ? seatOf(r) : null;
+  }
+
+  googleOf(seatId: string): { email: string } | null {
+    const r = this.db.prepare('SELECT email FROM google_identities WHERE seat_id = ?').get(seatId) as Row | undefined;
+    return r ? { email: String(r.email) } : null;
+  }
+
+  linkGoogle(seatId: string, sub: string, email: string): void {
+    const seat = this.db.prepare("SELECT kind FROM seats WHERE id = ? AND token_hash NOT LIKE 'revoked:%'").get(seatId) as Row | undefined;
+    if (seat?.kind !== 'human') throw new GoogleSignInError('ai', '只有人能用 Google 登录，AI 请用配对码');
+    const owner = this.db.prepare('SELECT seat_id FROM google_identities WHERE sub = ?').get(sub) as Row | undefined;
+    if (owner && owner.seat_id !== seatId) throw new GoogleSignInError('linked_elsewhere', '这个 Google 账号已经连着房间里的另一个身份');
+    const mine = this.db.prepare('SELECT sub FROM google_identities WHERE seat_id = ?').get(seatId) as Row | undefined;
+    if (mine && mine.sub !== sub) throw new GoogleSignInError('has_google', '你已经连着另一个 Google 账号，先解除它');
+    this.db.prepare(`INSERT INTO google_identities (sub, seat_id, email, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(sub) DO UPDATE SET email = excluded.email`).run(sub, seatId, email, this.stamp());
+  }
+
+  /** Never leaves a person without a way in: unlinking needs a password on the account. */
+  unlinkGoogle(seatId: string): void {
+    if (!this.googleOf(seatId)) throw new InputError('还没有连 Google 账号');
+    if (!this.hasPassword(seatId)) throw new InputError('先设置密码，再解除 Google 账号，免得进不来');
+    this.db.prepare('DELETE FROM google_identities WHERE seat_id = ?').run(seatId);
+  }
+
+  /**
+   * Keeps a verified but unlinked Google account for 10 minutes, so the browser that brought it can link it by logging
+   * in with a password. Returns the raw browser token (only its hash is stored), or null when the account is taken.
+   */
+  createGoogleLinkPending(sub: string, email: string): string | null {
+    if (this.db.prepare('SELECT 1 FROM google_identities WHERE sub = ?').get(sub)) return null;
+    this.db.prepare('DELETE FROM google_link_pending WHERE expires_at <= ?').run(this.stamp());
+    const open = Number((this.db.prepare('SELECT COUNT(*) AS n FROM google_link_pending').get() as Row).n);
+    if (open >= MAX_GOOGLE_FLOWS) throw new GoogleSignInError('busy', '现在用 Google 登录的人太多，请稍后再试');
+    const token = randomBytes(32).toString('base64url');
+    this.db.prepare('INSERT INTO google_link_pending (token_hash, sub, email, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .run(hash(token), sub, email, this.stamp(), new Date(this.now().getTime() + GOOGLE_FLOW_MS).toISOString());
+    return token;
+  }
+
+  /** The email of this browser's pending Google link, or null when there is none (or it expired). */
+  googleLinkPending(token: string): { email: string } | null {
+    if (!token) return null;
+    const row = this.db.prepare('SELECT email FROM google_link_pending WHERE token_hash = ? AND expires_at > ?').get(hash(token), this.stamp()) as Row | undefined;
+    return row ? { email: String(row.email) } : null;
+  }
+
+  dropGoogleLinkPending(token: string): void {
+    if (token) this.db.prepare('DELETE FROM google_link_pending WHERE token_hash = ?').run(hash(token));
+  }
+
+  /**
+   * After a successful password login: uses up this browser's pending link and, in the same transaction, links the
+   * Google account to the person if they have none yet and nobody took it meanwhile. Null when there was nothing valid.
+   */
+  claimGoogleLinkPending(token: string, seatId: string): GoogleLinkResult | null {
+    if (!token) return null;
+    this.db.exec('BEGIN');
+    try {
+      const row = this.db.prepare('DELETE FROM google_link_pending WHERE token_hash = ? RETURNING *').get(hash(token)) as Row | undefined;
+      let result: GoogleLinkResult | null = null;
+      if (row && String(row.expires_at) > this.stamp()) {
+        const sub = String(row.sub);
+        const seat = this.db.prepare("SELECT kind FROM seats WHERE id = ? AND token_hash NOT LIKE 'revoked:%'").get(seatId) as Row | undefined;
+        const owner = this.db.prepare('SELECT seat_id FROM google_identities WHERE sub = ?').get(sub) as Row | undefined;
+        const mine = this.db.prepare('SELECT sub FROM google_identities WHERE seat_id = ?').get(seatId) as Row | undefined;
+        if (seat?.kind !== 'human') result = { linked: false, reason: 'ai' };
+        else if (owner && owner.seat_id !== seatId) result = { linked: false, reason: 'linked_elsewhere' };
+        else if (mine && mine.sub !== sub) result = { linked: false, reason: 'has_google' };
+        else { this.linkGoogle(seatId, sub, String(row.email)); result = { linked: true }; }
+      }
       this.db.exec('COMMIT');
       return result;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  /** Google sign-in for an account it already belongs to: a new web session, or null when the account isn't linked. */
+  loginWithGoogle(sub: string): string | null {
+    const seat = this.seatByGoogle(sub);
+    return seat ? this.createWebSession(seat.id) : null;
+  }
+
+  /**
+   * Joins with an invite and a Google account, without a password, in one transaction: the invite is spent only if the
+   * person is created. A Google account that already belongs to someone here just signs in and leaves the invite unused.
+   */
+  joinWithGoogle(inviteHash: string, name: string, sub: string, email: string): { session: string; existing: boolean } {
+    this.db.exec('BEGIN');
+    try {
+      const known = this.seatByGoogle(sub);
+      if (known) { const session = this.createWebSession(known.id); this.db.exec('COMMIT'); return { session, existing: true }; }
+      if (this.db.prepare('SELECT 1 FROM google_identities WHERE sub = ?').get(sub)) throw new GoogleSignInError('linked_elsewhere', '这个 Google 账号已经连着房间里的另一个身份');
+      if (!this.inviteUsable(inviteHash)) throw new GoogleSignInError('invite_used', '这个邀请链接已经用过或不对，找发给你的人要一个新的');
+      if (this.db.prepare('SELECT id FROM seats WHERE owner=? LIMIT 1').get(name)) throw new GoogleSignInError('name_taken', '这个名字已经有人用了，请登录已有身份；无法登录时联系主人');
+      const keys = this.redeemHash(inviteHash, name);
+      const seatId = this.seatByToken(keys.human)!.id;
+      this.linkGoogle(seatId, sub, email);
+      const session = this.createWebSession(seatId);
+      this.db.exec('COMMIT');
+      return { session, existing: false };
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
@@ -565,12 +832,42 @@ ALTER TABLE seats_next RENAME TO seats;`);
     return this.seat(seatId)!;
   }
 
+  /** A person picks their pixel creature; null goes back to the default. Only the person's own web seat can. */
+  setAvatar(seatId: string, avatar: string | null): Seat {
+    if (avatar !== null && !(PERSON_AVATARS as readonly string[]).includes(avatar)) throw new InputError('没有这个头像');
+    const changed = this.db.prepare("UPDATE seats SET avatar=? WHERE id=? AND kind='human' AND token_hash NOT LIKE 'revoked:%'").run(avatar, seatId);
+    if (changed.changes !== 1) throw new InputError('只有活动的本人身份可以换头像');
+    return this.seat(seatId)!;
+  }
+
+  /**
+   * Everyone's creature, by owner. A chosen one wins; otherwise the name's hash, moved on to the next
+   * creature nobody earlier in the room has, so people who joined first keep theirs and few look alike.
+   */
+  avatars(): Record<string, string> {
+    const chosen = new Map(this.seats().filter(s => s.kind === 'human' && s.avatar).map(s => [s.owner, s.avatar!]));
+    const out: Record<string, string> = {}, taken = new Set<string>();
+    for (const owner of this.people()) {
+      let avatar = chosen.get(owner);
+      if (!avatar) {
+        const start = PERSON_AVATARS.indexOf(defaultAvatar(owner));
+        avatar = PERSON_AVATARS[start];
+        for (let i = 0; i < PERSON_AVATARS.length; i++) {
+          const next = PERSON_AVATARS[(start + i) % PERSON_AVATARS.length];
+          if (!taken.has(next)) { avatar = next; break; }
+        }
+      }
+      out[owner] = avatar; taken.add(avatar);
+    }
+    return out;
+  }
+
   /** 房间里的人，按进来的先后。 */
   people(): string[] { return [...new Set(this.seats().map((s) => s.owner))]; }
 
   touch(seatId: string) {
     const at = this.stamp();
-    this.db.prepare('UPDATE seats SET last_seen = ? WHERE id = ?').run(at, seatId);
+    this.db.prepare('UPDATE seats SET last_seen = ?, first_seen = COALESCE(first_seen, ?) WHERE id = ?').run(at, at, seatId);
     this.db.prepare("INSERT OR IGNORE INTO visits (owner, day) SELECT owner, ? FROM seats WHERE id = ? AND kind = 'human'").run(roomDay(at), seatId);
   }
 
@@ -829,22 +1126,152 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const found = this.db.prepare(`SELECT v.doc_id FROM doc_versions v JOIN docs d ON d.id = v.doc_id WHERE v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = v.doc_id) AND v.title = ? AND d.project_id IS ? ORDER BY v.created_at LIMIT 1`).get(MEMORY_DOC, projectId) as Row | undefined;
     return found ? this.doc(String(found.doc_id)) : null;
   }
-  /** The newest part of 「记住的事」 (the project's first, then the room's), handed to an AI with each request so it doesn't have to think of searching. */
+  /** The newest part of 「记住的事」 (the project's first, then the room's), handed to an AI with each request so it doesn't have to think of searching.
+   * Claims that no longer hold are listed after it, so the AI stops relying on them. */
   memoryText(projectId: string | null = null, max = 4000): string | null {
     const parts = [projectId ? this.memoryDoc(projectId)?.body.trim() : null, this.memoryDoc(null)?.body.trim()];
     const [project, room] = parts.map(b => b ? b.slice(-max) : null);
     if (!project && !room) return null;
-    return [project && `本项目：\n${project}`, room && `${project ? '房间共用：\n' : ''}${room}`].filter(Boolean).join('\n\n');
+    const broken = this.claims(projectId).filter(c => c.problems.length);
+    const shown = broken.slice(0, 20);
+    const warning = broken.length ? `下面这些记住的事已经不成立，别再照它做：\n${shown.map(c => `- [${c.id}] ${c.fact}（${c.problems.map(problemText).join('；')}）`).join('\n')}${broken.length > shown.length ? `\n（还有 ${broken.length - shown.length} 条，用 verify 看全部）` : ''}` : null;
+    return [project && `本项目：\n${project}`, room && `${project ? '房间共用：\n' : ''}${room}`, warning].filter(Boolean).join('\n\n');
   }
 
-  remember(seatId: string, fact: string, projectId: string | null = null): Doc {
+  /** The text a claim can quote: a doc's newest version, a share, or a channel message. All three are visible to everyone in the room. */
+  private sourceText(kind: ClaimSourceKind, id: string): { text: string; context: string; n: number | null } | null {
+    if (kind === 'doc') { const d = this.doc(id); return d ? { text: `${d.title}\n${d.body}`, context: d.title, n: d.latest } : null; }
+    if (kind === 'share') { const it = this.item(id)?.item; return it ? { text: `${it.title}\n${it.body}`, context: it.title, n: null } : null; }
+    const m = this.db.prepare('SELECT body FROM channel_messages WHERE id = ?').get(id) as Row | undefined;
+    return m ? { text: String(m.body), context: '', n: null } : null;
+  }
+
+  remember(seatId: string, fact: string, projectId: string | null = null, opts: { source?: { kind: ClaimSourceKind; id: string }; quote?: string; expiresAt?: string; saidByOwner?: boolean } = {}): Doc & { claimId?: string } {
     const line = clean(fact, LIMITS.note, '要记住的事', true);
     const seat = this.seat(seatId);
-    const entry = `- ${roomDay(this.stamp())} ${line}（${seat ? seatName(seat) : '?'}）`;
     if (projectId) this.project(projectId);
+    if (opts.quote !== undefined && !opts.source) throw new InputError('引用原话时要说明出自哪里（source）');
+    // A person's own word is its own kind of backing: it is not checked against a text, a person confirms it.
+    if (opts.saidByOwner && opts.source) throw new InputError('主人亲口说的事不用再带 source；出自房间里的文档、分享或消息时才带 source 和 quote');
+    const saidBy = opts.saidByOwner && seat ? seat.owner : null;
+    let claimId: string | undefined, sourceNote = saidBy ? `，${seat!.displayName ?? saidBy} 说的` : '', claimRow: (string | number | null)[] | null = null;
+    if (opts.source || opts.expiresAt || saidBy) {
+      const expiresAt = opts.expiresAt ? this.expiry(opts.expiresAt) : null;
+      let n: number | null = null, quote: string | null = null;
+      if (opts.source) {
+        const found = this.sourceText(opts.source.kind, opts.source.id);
+        if (!found) throw new InputError(`没有编号为 ${opts.source.id} 的${SOURCE_LABEL[opts.source.kind]}`);
+        quote = clean(opts.quote ?? '', LIMITS.note, '引用的原话', true);
+        if (!quoteFound(found.text, quote)) throw new InputError(`这句原话在${SOURCE_LABEL[opts.source.kind]} ${opts.source.id} 里找不到，请照原文一字不差地引用`);
+        const extra = unsupportedNumbers(line, quote, found.context);
+        if (extra.length) throw new InputError(`要记住的话里有引用里没有的数字：${extra.join('、')}。把数字所在的原话一起引用，或者去掉数字`);
+        n = found.n;
+        sourceNote = `，出自${SOURCE_LABEL[opts.source.kind]} ${opts.source.id}${n ? ` 第 ${n} 版` : ''}`;
+      }
+      claimId = shortId();
+      claimRow = [claimId, projectId, line, opts.source?.kind ?? null, opts.source?.id ?? null, n, quote, seatId, this.stamp(), expiresAt, saidBy];
+      if (expiresAt) sourceNote += `，${expiresAt.slice(0, 10)} 到期`;
+    }
+    const entry = `- ${roomDay(this.stamp())} ${line}（${seat ? seatName(seat) : '?'}${sourceNote}）${claimId ? ` [${claimId}]` : ''}`;
     const cur = this.memoryDoc(projectId);
-    if (!cur) return this.createDoc(seatId, { title: MEMORY_DOC, body: entry, projectId });
-    return this.saveDoc(seatId, cur.id, { body: `${cur.body.trimEnd()}\n${entry}`, base: cur.latest });
+    // The same sentence is kept once. A plain line gives way to one that says who said it or where it comes from;
+    // a plain repeat of something already there changes nothing.
+    const lines = cur ? cur.body.trimEnd().split('\n') : [];
+    const same = lines.findIndex(l => l.startsWith('- ') && l.includes(` ${line}（`));
+    const samePlain = lines.findIndex(l => l.startsWith('- ') && l.includes(` ${line}（`) && !MEMORY_LINE_ID.test(l));
+    if (cur && !claimRow && same >= 0) return cur;
+    if (samePlain >= 0 && claimRow) lines[samePlain] = entry; else lines.push(entry);
+    const doc = !cur ? this.createDoc(seatId, { title: MEMORY_DOC, body: entry, projectId }) : this.saveDoc(seatId, cur.id, { body: lines.join('\n'), base: cur.latest });
+    // Only after the line is saved: a save that fails (memory full, version conflict) must not leave a claim behind.
+    // Each claim has its line in the memory doc, so the doc's size limit also bounds how many claims there can be.
+    if (claimRow) this.db.prepare('INSERT INTO claims (id, project_id, fact, source_kind, source_id, source_n, quote, created_by, created_at, expires_at, said_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...claimRow);
+    return claimId ? { ...doc, claimId } : doc;
+  }
+
+  /** "YYYY-MM-DD" means the end of that day in the room's time; it must be in the future. */
+  private expiry(value: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new InputError('到期日请写成 YYYY-MM-DD');
+    const at = new Date(`${value}T23:59:59.999+08:00`);
+    if (Number.isNaN(at.getTime())) throw new InputError('到期日不是有效的日期');
+    if (at <= this.now()) throw new InputError('到期日要在今天之后');
+    return at.toISOString();
+  }
+
+  private claimOf(r: Row): Claim {
+    const kind = (r.source_kind as ClaimSourceKind | null) ?? null, quote = (r.quote as string | null) ?? null;
+    const problems: ClaimProblem[] = [];
+    if (kind) {
+      const found = this.sourceText(kind, String(r.source_id));
+      if (!found) problems.push({ code: 'source_gone' });
+      else if (!quoteFound(found.text, quote ?? '')) problems.push({ code: 'quote_missing' });
+      else { const extra = unsupportedNumbers(String(r.fact), quote ?? '', found.context); if (extra.length) problems.push({ code: 'number_unsupported', numbers: extra }); }
+    }
+    const expiresAt = (r.expires_at as string | null) ?? null;
+    if (expiresAt && expiresAt <= this.stamp()) problems.push({ code: 'expired', at: expiresAt });
+    return {
+      id: String(r.id), projectId: (r.project_id as string | null) ?? null, fact: String(r.fact),
+      source: kind ? { kind, id: String(r.source_id), n: r.source_n === null ? null : Number(r.source_n) } : null, quote,
+      createdBy: String(r.created_by), createdAt: String(r.created_at), expiresAt,
+      endorsedBy: (r.endorsed_by as string | null) ?? null, endorsedAt: (r.endorsed_at as string | null) ?? null,
+      // An endorsement covers the quote as it was; once the quote is gone or the claim expired, it no longer counts.
+      problems, endorsed: Boolean(r.endorsed_by) && problems.length === 0,
+      saidBy: (r.said_by as string | null) ?? null,
+    };
+  }
+
+  claim(id: string): Claim {
+    const r = this.db.prepare('SELECT * FROM claims WHERE id = ?').get(id) as Row | undefined;
+    if (!r) throw new InputError(`没有编号为 ${id} 的记住的事`);
+    return this.claimOf(r);
+  }
+
+  /** Claims of the room (projectId null) or of one project plus the room's, newest first. */
+  claims(projectId: string | null = null): Claim[] {
+    const rows = this.db.prepare('SELECT * FROM claims WHERE project_id IS NULL OR project_id = ? ORDER BY created_at DESC, rowid DESC').all(projectId) as Row[];
+    return rows.map(r => this.claimOf(r));
+  }
+
+  /** Only a person can endorse, and only a claim that still holds. Once endorsed, only the endorser can change it (withdraw); nobody else can take it over. */
+  endorse(seatId: string, claimId: string, endorsed = true): Claim {
+    if (this.seat(seatId)?.kind !== 'human') throw new InputError('只有人能认可记住的事');
+    const c = this.claim(claimId);
+    if (endorsed && c.problems.length) throw new InputError(`这条已经不成立：${c.problems.map(problemText).join('；')}`);
+    if (c.endorsedBy && c.endorsedBy !== seatId) throw new InputError(endorsed ? '已经有人认可过这条' : '只有认可的人能撤回认可');
+    this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE id = ?').run(endorsed ? seatId : null, endorsed ? this.stamp() : null, claimId);
+    this.touch(seatId);
+    return this.claim(claimId);
+  }
+
+  /** Lines of 「记住的事」 that nothing backs: no source, no person's word, no end date. */
+  private plainNotes(projectId: string | null, all: Claim[]): string[] {
+    const backed = new Set(all.filter(c => c.source || c.saidBy).map(c => c.id));
+    const docs = [projectId ? this.memoryDoc(projectId) : null, this.memoryDoc(null)].filter((d): d is Doc => Boolean(d));
+    return docs.flatMap(d => d.body.split('\n').filter(l => l.startsWith('- '))).filter(l => !backed.has(l.match(MEMORY_LINE_ID)?.[1] ?? ''));
+  }
+
+  /** Check every claim without calling a model. `claims` are the ones with a source or an end date; `said` are the ones
+   * resting on a person's word that nobody has confirmed yet. Lines with neither are counted, not judged. */
+  verify(projectId: string | null = null): { claims: number; endorsed: number; failing: Claim[]; unsourced: number; said: number } {
+    const all = this.claims(projectId);
+    return {
+      claims: all.filter(c => !c.saidBy).length, endorsed: all.filter(c => c.endorsed).length, failing: all.filter(c => c.problems.length),
+      unsourced: this.plainNotes(projectId, all).length, said: all.filter(c => c.saidBy && !c.endorsed && !c.problems.length).length,
+    };
+  }
+
+  /** Everything an AI should read before it starts: memory sorted by how far it can be trusted, the room's docs, and
+   * what the other seats said they are doing in the last 12 hours. One call, so a session can start with it. */
+  recall(seatId: string, projectId: string | null = null): Recall {
+    if (projectId) this.project(projectId);
+    const all = this.claims(projectId), holds = all.filter(c => !c.problems.length);
+    const since = new Date(this.now().getTime() - 12 * 3600_000).toISOString();
+    return {
+      confirmed: holds.filter(c => c.endorsed), said: holds.filter(c => !c.endorsed && c.saidBy), sourced: holds.filter(c => !c.endorsed && !c.saidBy && c.source),
+      failing: all.filter(c => c.problems.length),
+      notes: this.plainNotes(projectId, all).map(l => l.slice(2)),
+      docs: this.docs().filter(d => d.title !== MEMORY_DOC && (d.projectId === null || d.projectId === projectId)),
+      working: this.seats().filter(s => s.id !== seatId && s.doing && s.doingAt && s.doingAt >= since).map(s => ({ seatId: s.id, doing: s.doing!, at: s.doingAt! })),
+    };
   }
 
   // ---------- 项目和频道 ----------
@@ -871,6 +1298,30 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const table = kind === 'project' ? 'projects' : 'channels';
     const done = this.db.prepare(`UPDATE ${table} SET archived_at = ? WHERE id = ?`).run(archived ? this.stamp() : null, id);
     if (!done.changes) throw new InputError(kind === 'project' ? `没有编号为 ${id} 的项目` : `没有编号为 ${id} 的频道`);
+  }
+  /**
+   * Deletes a project for good: its channels, their messages, its remembered claims, and the project's own docs with every version.
+   * Only the person who made it may do this, and only by typing its exact name. One transaction: all or nothing.
+   * Room-wide docs, whispers and other projects are not touched. Daily backups still hold the old data.
+   */
+  deleteProject(seatId: string, projectId: string, confirmName: string): void {
+    const row = this.db.prepare('SELECT id, name, created_by FROM projects WHERE id = ?').get(projectId) as Row | undefined;
+    if (!row) throw new NotFoundError(`没有编号为 ${projectId} 的项目`);
+    const seat = this.seat(seatId);
+    if (seat?.kind !== 'human' || row.created_by !== seatId) throw new ForbiddenError('只有建这个项目的人能删除它');
+    if (confirmName !== row.name) throw new InputError('项目名对不上，没有删除');
+    const docs = 'SELECT id FROM docs WHERE project_id = ?', channels = 'SELECT id FROM channels WHERE project_id = ?';
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM claims WHERE project_id = ?').run(projectId);
+      this.db.prepare(`DELETE FROM doc_versions WHERE doc_id IN (${docs})`).run(projectId);
+      this.db.prepare('DELETE FROM docs WHERE project_id = ?').run(projectId);
+      this.db.prepare(`DELETE FROM channel_messages WHERE channel_id IN (${channels})`).run(projectId);
+      this.db.prepare('DELETE FROM channels WHERE project_id = ?').run(projectId);
+      this.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    this.touch(seatId);
   }
   projects(): Project[] {
     const channels = (this.db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM channel_messages WHERE channel_id = c.id) AS messages, (SELECT MAX(created_at) FROM channel_messages WHERE channel_id = c.id) AS last_at FROM channels c ORDER BY c.created_at`).all() as Row[])

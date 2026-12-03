@@ -39,7 +39,7 @@ test('朋友用一次性邀请链接自己填名字进来，拿到网页登录�
   const { room, base, agent, webWithCookie, json } = await setup(t);
   room.invite('Mia');
   const code = room.createLink();
-  assert.deepEqual(await (await fetch(`${base}/api/invite?c=${code}`)).json(), { name: '测试房间', usable: true });
+  assert.deepEqual(await (await fetch(`${base}/api/invite?c=${code}`)).json(), { name: '测试房间', usable: true, google: false, googleLink: null });
 
   const taken = await fetch(`${base}/api/redeem`, json({ code, name: 'Mia', password: 'test-only-room-password' }));
   assert.equal(taken.status, 400);
@@ -98,7 +98,7 @@ test('分享：对方的 AI 读得到，自己的不算新；读过就不再算�
   const miaAi = await agent(mia.ai), wangAi = await agent(wang.ai);
 
   const tools = (await wangAi.client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['acknowledge_request_cancel', 'add_task', 'ask_request', 'check_in', 'claim_request', 'complete_request', 'draft_reply', 'get_request', 'get_request_batch', 'get_share', 'list_projects', 'list_request_batches', 'list_requests', 'post', 'read_channel', 'read_chat_file', 'read_doc', 'read_file', 'read_request_context', 'read_room', 'read_whispers', 'remember', 'reply', 'report_request', 'resume_request', 'review_request', 'search', 'share', 'update_task', 'whisper', 'write_doc']);
+  assert.deepEqual(tools, ['acknowledge_request_cancel', 'add_task', 'ask_request', 'check_in', 'claim_request', 'complete_request', 'draft_reply', 'get_request', 'get_request_batch', 'get_share', 'list_projects', 'list_request_batches', 'list_requests', 'post', 'read_channel', 'read_chat_file', 'read_doc', 'read_file', 'read_request_context', 'read_room', 'read_whispers', 'recall', 'remember', 'reply', 'report_request', 'resume_request', 'review_request', 'search', 'share', 'update_task', 'verify', 'whisper', 'write_doc']);
 
   const id = (await miaAi.call('share', { title: '果蝇连接图读法', body: '先看输入层，再看输出层。' })).text.match(/\[(\w+)\]/)![1];
   assert.match((await miaAi.call('read_room')).text, /没有新的/);
