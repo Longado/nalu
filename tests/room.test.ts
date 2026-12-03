@@ -398,7 +398,7 @@ test('记忆：search 只在自己看得到的东西里找，remember 记进共�
   const memory = room.docs().filter(d => d.title === '记住的事');
   assert.equal(memory.length, 1);
   const body = room.doc(memory[0].id)!.body;
-  assert.match(body, /周六下午三点在设计展门口见（Mia 的 AI）\n- .* 小王对花粉过敏，别约公园（小王的 AI）$/);
+  assert.match(body, /周六下午三点在设计展门口见 \(Mia's AI\)\n- .* 小王对花粉过敏，别约公园 \(小王's AI\)$/);
 });
 
 test('委托：AI 领取时可以不给 claim_id，房间生成并告诉它；回报不给 operation_id 也行', async (t) => {

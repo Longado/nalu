@@ -36,7 +36,7 @@ test('remember 带出处：原话必须在来源里、数字必须出自原话�
 
   const saved = room.remember(miaAi.id, '客户预算 1200 元', null, { source: { kind: 'doc', id: doc.id }, quote: '预算 1,200 元' });
   assert.ok(saved.claimId);
-  assert.match(saved.body, new RegExp(`客户预算 1200 元（Mia 的 AI，出自文档 ${doc.id} 第 1 版） \\[${saved.claimId}\\]$`));
+  assert.match(saved.body, new RegExp(`客户预算 1200 元 \\(Mia's AI, from document ${doc.id} v1\\) \\[${saved.claimId}\\]$`));
   const c = room.claim(saved.claimId!);
   assert.deepEqual([c.source, c.quote, c.problems, c.endorsed], [{ kind: 'doc', id: doc.id, n: 1 }, '预算 1,200 元', [], false]);
 
@@ -77,7 +77,7 @@ test('到期的记住的事会被标出来；到期日要写成日期且在今�
   assert.throws(() => room.remember(miaAi.id, '本周五截止', null, { expiresAt: '2026-11-20' }), /今天之后/);
   assert.throws(() => room.remember(miaAi.id, '本周五截止', null, { expiresAt: '11/28' }), /YYYY-MM-DD/);
   const saved = room.remember(miaAi.id, '这周先不接新单', null, { expiresAt: '2026-11-22' });
-  assert.match(saved.body, /2026-11-22 到期/);
+  assert.match(saved.body, /expires 2026-11-22/);
   assert.equal(room.claim(saved.claimId!).problems.length, 0);
   advance(2 * 86400_000);
   assert.deepEqual(room.claim(saved.claimId!).problems.map(p => p.code), ['expired']);
@@ -152,7 +152,7 @@ test('主人亲口说的事：记成「某某说的」，人确认后算已确�
   assert.throws(() => room.remember(miaAi.id, '时间一律用 UTC', null, { saidByOwner: true, source: { kind: 'doc', id: 'x' }, quote: 'x' }), /不用再带 source/);
   room.remember(miaAi.id, '时间一律用 UTC');
   const saved = room.remember(miaAi.id, '时间一律用 UTC', null, { saidByOwner: true });
-  assert.match(saved.body, new RegExp(`^- \\S+ 时间一律用 UTC（Mia 的 AI，Mia 说的） \\[${saved.claimId}\\]$`), '没出处的那一行被换掉，不重复');
+  assert.match(saved.body, new RegExp(`^- \\S+ 时间一律用 UTC \\(Mia's AI, said by Mia\\) \\[${saved.claimId}\\]$`), '没出处的那一行被换掉，不重复');
   assert.equal(room.remember(miaAi.id, '时间一律用 UTC').latest, saved.latest, '已经有的话再记一次不改文档');
   assert.equal(room.claim(saved.claimId!).saidBy, 'Mia');
   assert.deepEqual(room.verify(), { claims: 0, endorsed: 0, failing: [], unsourced: 0, said: 1 });
@@ -232,4 +232,11 @@ test('MCP：AI 报了不存在的项目，记忆工具不报错，改用房间�
   assert.equal((await call('verify', { project: 'tidewatch' })).error, false);
   await call('check_in', { doing: '', done: '写好了，没合并' });
   assert.match((await call('check_in', { doing: '', done: '写好了' })).text, /What you finished is logged/);
+});
+
+test('a plain line written in the old full-width form is still replaced, not duplicated', () => {
+  const { room, mia, miaAi } = store();
+  room.createDoc(mia.id, { title: '记住的事', body: '- 2026-11-01 周五发版（Mia 的 AI）' });
+  const saved = room.remember(miaAi.id, '周五发版', null, { saidByOwner: true });
+  assert.match(saved.body, new RegExp(`^- \\S+ 周五发版 \\(Mia's AI, said by Mia\\) \\[${saved.claimId}\\]$`));
 });

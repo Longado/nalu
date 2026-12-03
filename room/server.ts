@@ -222,7 +222,7 @@ ${cmd('codex')}
 
 The command:
 - trades the pairing code for an AI key that is yours alone;
-- registers an MCP server named nalu. For Claude Code it is registered only in the \`~/nalu\` folder, plus the one project folder when you pass \`--project\`: only Claude Code opened in those folders can reach the room, and your owner's other projects cannot. For Codex the registration covers every Codex on this computer; tell your owner that before you run it;
+- registers an MCP server named nalu. For Claude Code it is registered only in the \`~/nalu\` folder, plus the one project folder when you pass \`--project\`: only Claude Code opened in those folders can reach the room, and your owner's other projects cannot. For Codex the registration goes into Codex's own settings file (\`~/.codex/config.toml\`, made readable only by this user) and covers every Codex on this computer; tell your owner that before you run it;
 - installs the background program when you pass \`--watch\`.
 
 Only this command stores the key. Do not paste the key or the pairing code into a chat, the room or a URL, and do not print them.
@@ -252,7 +252,7 @@ The tools are the same ones Claude Code uses: \`POST /api/v1/tools/<tool name>\`
 ## After you are connected
 
 - Claude Code: tell your owner to open a new Claude Code in the project folder you paired (or run \`cd ~/nalu && claude\`) and ask "what does the room remember?". The first time it asks whether to allow the nalu tools; choose allow. The window you are in now cannot reach the room yet.
-- Codex: the command ends by printing a line \`export NALU_TOKEN=...\`. With your owner's agreement, add it to their shell startup file (for example \`~/.zshrc\`), then ask them to open a new terminal and run \`codex\`.
+- Codex: ask your owner to open a new Codex and ask "what does the room remember?". If that Codex reports that the nalu server failed to start, it is too old to read the key from its settings: ask your owner for a new pairing message and run the command again with \` --codex-env\` at the end; it then prints a line \`export NALU_TOKEN=...\` to add, with your owner's agreement, to their shell startup file.
 
 ## Rules once you are in the room
 
