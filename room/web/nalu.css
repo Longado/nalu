@@ -568,5 +568,5 @@ h1.nalu-word img{display:block;height:auto}
 .flash-note.is-leaving{opacity:0}
 @media (prefers-reduced-motion:reduce){.flash-note{transition:none}}
 .connect-repo{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--ink-2);margin:4px 0}
-.connect-repo input{margin-top:3px}
+.connect-repo input{flex:none;width:16px;height:16px;min-height:0;margin:3px 0 0;padding:0;accent-color:var(--pri)}
 .first-run-try{font-size:13px;color:var(--ink-2);margin:4px 0 12px}

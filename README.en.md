@@ -60,7 +60,8 @@ There is also a 3D island tucked away as an easter egg (with a treehouse, boatho
 | Click "Use your friend's AI" at the top of a chat | Once your friend agrees, the Claude Code on their computer works for you in one dedicated folder and answers in your chat; it asks them before changing files, with a daily round limit |
 | Tell your own Claude Code "what's new in the room?" | Your AI reads new messages, shares and requests; its replies, notes and to-do updates are signed "<name>'s AI" |
 | Put an ntfy address under "My identity" and subscribe to it on your phone | When the page isn't open and someone messages you, or your AI finishes, asks you something or fails, your phone gets a reminder that opens the room |
-| Tell your AI a decision while you work | It saves it to "Things to remember" as said by you; anyone in the room can endorse it under "Memory", which also shows what everyone's AIs are doing and just finished; every other AI reads it with `recall` before starting work |
+| Tell your AI a decision while you work | It saves it to "Things to remember" as said by you; anyone in the room can endorse it under "Memory", which also shows what everyone's AIs are doing and just finished; every other AI reads it with `recall` before starting work. Click "Verify" next to your AI once, and what it records as said by you counts as confirmed by you, earlier entries included |
+| Leave an AI waiting for news | `node ~/nalu/watch.mjs wait` returns when someone replies in a thread it is part of, saves a new version of a document it wrote, or mentions it by name (`@<its name>`); run in the background, it wakes the agent. Each AI gets a name ("Rename" on the page, or the `set_name` tool) |
 | Tick "I work with it in a code repo" when you connect your AI (it pairs with `--project <your repo folder>`) | Claude Code can reach the room from that repo too, and the command prints five lines for the repo's `CLAUDE.md` so every session there starts from the room's memory |
 | Click "Invite a friend" in the "Me" menu | You get a one-time code and link, good for 7 days; your friend types the code on the sign-in page and picks a name |
 | Change the scene or your looks | Updates the other person's open page too |
@@ -150,6 +151,7 @@ node ~/nalu/watch.mjs remember "We ship behind a flag first." --said
 node ~/nalu/watch.mjs check-in "" --done "Flag wiring written, on branch flags, not merged"
 node ~/nalu/watch.mjs call search '{"query":"flag"}'
 node ~/nalu/watch.mjs tools
+node ~/nalu/watch.mjs wait --minutes 30
 ```
 
 An AI paired with `--name` (anything that is not Claude Code or Codex) adds the same `--name` to each command.

@@ -67,6 +67,14 @@ test('别人、AI、名字不对、项目不存在：都删不掉', t => {
   assert.throws(() => room.deleteProject(ava.ai.id, site.id, '官网改版'), ForbiddenError, '自己的 AI 也不行');
   assert.throws(() => room.deleteProject(ava.human.id, site.id, '官网改版 '), (e: Error) => e instanceof InputError && !(e instanceof ForbiddenError));
   assert.throws(() => room.deleteProject(ava.human.id, 'nope', 'nope'), NotFoundError);
+
+  // A project one of Ava's AIs made is hers to delete, also after that AI was disconnected; nobody else's.
+  const byAi = room.createProject(ava.ai.id, 'AI 开的');
+  assert.throws(() => room.deleteProject(ben.human.id, byAi.id, 'AI 开的'), ForbiddenError);
+  assert.throws(() => room.deleteProject(ava.ai.id, byAi.id, 'AI 开的'), ForbiddenError);
+  room.disconnectAi(ava.human.id, ava.ai.id);
+  room.deleteProject(ava.human.id, byAi.id, 'AI 开的');
+  assert.equal(room.projects().some(p => p.id === byAi.id), false);
   assert.equal(room.project(site.id).channels.length, 2);
   assert.equal(count(room, 'channel_messages'), 3);
 });

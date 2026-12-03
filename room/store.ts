@@ -11,7 +11,7 @@ import { problemText, quoteFound, SOURCE_LABEL, unsupportedNumbers, type ClaimPr
 export type SeatKind = 'human' | 'ai';
 export const SEAT_KINDS: SeatKind[] = ['human', 'ai'];
 
-export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; label?: string | null; avatar?: string | null; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
+export interface Seat { id: string; owner: string; displayName?: string; kind: SeatKind; label?: string | null; /** An AI's own name: the one its person (or it) gave, else its kind ("Claude Code", numbered when one person has two of a kind), else "AI". */ aiName?: string | null; /** When its person verified this AI (once, after it connected); what it records as said by its person then counts as confirmed. */ verifiedAt?: string | null; avatar?: string | null; doing: string | null; doingAt: string | null; lastSeen: string | null; readAt: string | null }
 export interface Item { id: string; seatId: string; title: string; body: string; link: string | null; createdAt: string; replies: number; attachment?: Attachment }
 export interface Reply { id: string; itemId: string; seatId: string; body: string; createdAt: string }
 export interface DocMeta { id: string; title: string; n: number; seatId: string; updatedAt: string; createdAt: string; projectId: string | null }
@@ -60,7 +60,7 @@ export interface RemoteSession {
 export interface ReplyDraft { id: string; owner: string; to: string; seatId: string; sourceId: string; body: string; note: string | null; status: 'open' | 'sent' | 'dismissed'; createdAt: string; updatedAt: string }
 export type SearchHit = { kind: 'share' | 'reply' | 'doc' | 'task' | 'whisper' | 'message'; id: string; title: string; snippet: string; seatId: string; at: string };
 
-export const LIMITS = { project: 40, channel: 30, title: 120, body: 20000, doc: 50000, reply: 4000, whisper: 4000, doing: 200, owner: 20, link: 2000, note: 2000 };
+export const LIMITS = { project: 40, channel: 30, title: 120, body: 20000, doc: 50000, reply: 4000, whisper: 4000, doing: 200, owner: 20, link: 2000, note: 2000, aiName: 24 };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS seats (
@@ -214,6 +214,8 @@ export class GoogleSignInError extends InputError { code: string; constructor(co
 export type GoogleIntent = 'login' | 'link' | 'join';
 export interface GoogleFlow { intent: GoogleIntent; seatId: string | null; inviteHash: string | null; owner: string | null; nonceHash: string }
 const GOOGLE_FLOW_MS = 10 * 60_000;
+/** How long a pairing code works. A key made for one is not cleared before then, even if no AI has used it yet. */
+export const PAIR_TTL_MS = 10 * 60_000;
 const MAX_GOOGLE_FLOWS = 500;
 /** What a password login did with this browser's pending Google link. */
 export type GoogleLinkResult = { linked: true } | { linked: false; reason: 'has_google' | 'linked_elsewhere' | 'ai' };
@@ -291,7 +293,7 @@ function cleanLink(v: string | null | undefined): string | null {
 }
 
 type Row = Record<string, string | number | null>;
-const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string, displayName: String(r.resolved_display_name ?? r.owner), kind: r.kind as SeatKind, label: (r.label as string | null) ?? null, avatar: (r.resolved_avatar as string | null) ?? null, doing: r.doing as string | null, doingAt: r.doing_at as string | null, lastSeen: r.last_seen as string | null, readAt: r.read_at as string | null });
+const seatOf = (r: Row): Seat => ({ id: r.id as string, owner: r.owner as string, displayName: String(r.resolved_display_name ?? r.owner), kind: r.kind as SeatKind, label: (r.label as string | null) ?? null, aiName: r.kind === 'ai' ? aiNameOf(r) : null, verifiedAt: (r.verified_at as string | null) ?? null, avatar: (r.resolved_avatar as string | null) ?? null, doing: r.doing as string | null, doingAt: r.doing_at as string | null, lastSeen: r.last_seen as string | null, readAt: r.read_at as string | null });
 const itemOf = (r: Row): Item => ({ id: r.id as string, seatId: r.seat_id as string, title: r.title as string, body: r.body as string, link: r.link as string | null, createdAt: r.created_at as string, replies: Number(r.replies ?? 0), ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
 const replyOf = (r: Row): Reply => ({ id: r.id as string, itemId: r.item_id as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string });
 const whisperOf = (r: Row): Whisper => ({ id: r.id as string, from: r.from_owner as string, to: r.to_owner as string, seatId: r.seat_id as string, body: r.body as string, createdAt: r.created_at as string, ...(r.file_name ? { attachment: { name: String(r.file_name), mime: String(r.file_mime), size: Number(r.file_size) } } : {}) });
@@ -302,11 +304,18 @@ const docMetaOf = (r: Row): DocMeta => ({ id: r.id as string, title: r.title as 
 const ITEM_SELECT = 'SELECT i.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size, (SELECT COUNT(*) FROM replies WHERE item_id = i.id) AS replies FROM items i LEFT JOIN attachments a ON a.item_id = i.id';
 const WHISPER_SELECT = 'SELECT w.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size FROM whispers w LEFT JOIN whisper_attachments a ON a.whisper_id=w.id';
 // One human profile supplies both the person's label and their AI's label, including retired authors.
-const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_display_name, h.avatar AS resolved_avatar FROM seats s
-  LEFT JOIN seats h ON h.owner=s.owner AND h.kind='human'`;
+// ai_rank: how many earlier AIs of the same person, connected at least once and not renamed, share this one's kind, so two Claude Codes read "Claude Code" and "Claude Code 2".
+const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_display_name, h.avatar AS resolved_avatar,
+  (SELECT COUNT(*) FROM seats o WHERE o.owner = s.owner AND o.kind = 'ai' AND o.nickname IS NULL AND o.last_seen IS NOT NULL AND COALESCE(o.label, '') = COALESCE(s.label, '')
+    AND (o.created_at < s.created_at OR (o.created_at = s.created_at AND o.id < s.id))) AS ai_rank
+  FROM seats s LEFT JOIN seats h ON h.owner=s.owner AND h.kind='human'`;
+const aiNameOf = (r: Row) => (r.nickname as string | null) || `${(r.label as string | null) || 'AI'}${Number(r.ai_rank) > 0 ? ` ${Number(r.ai_rank) + 1}` : ''}`;
 // 每份文档的最新一版
 const DOC_SELECT = `SELECT d.id, d.created_at, d.project_id, v.n, v.title, v.seat_id, v.created_at AS updated_at FROM docs d
   JOIN doc_versions v ON v.doc_id = d.id AND v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = d.id)`;
+
+/** Something in the room addressed to one AI (see Room.inbox). ref: the post for a reply or mention, the document for a doc, the channel for a channel message. */
+export interface InboxEvent { kind: 'reply' | 'doc' | 'mention'; id: string; ref: string; by: string; at: string; place: string; text: string; /** The tool call that shows it in full. */ read: string }
 
 /** Something a person should hear about even when the room page isn't open. Sent by the server's notifier. */
 export interface Notice { seatId: string; kind: 'whisper' | 'draft' | 'request' | 'remote'; title: string; body: string }
@@ -361,6 +370,8 @@ ALTER TABLE seats_next RENAME TO seats;`);
     this.migrateManyAis();
     // After the rebuild above, which copies a fixed column list.
     if (!seatColumns.some(c => c.name === 'avatar')) this.db.exec('ALTER TABLE seats ADD COLUMN avatar TEXT');
+    if (!seatColumns.some(c => c.name === 'nickname')) this.db.exec('ALTER TABLE seats ADD COLUMN nickname TEXT');
+    if (!seatColumns.some(c => c.name === 'verified_at')) this.db.exec('ALTER TABLE seats ADD COLUMN verified_at TEXT');
     // When a seat first called the room; the funnel counts an AI as connected from here (room/funnel.ts).
     if (!seatColumns.some(c => c.name === 'first_seen')) this.db.exec('ALTER TABLE seats ADD COLUMN first_seen TEXT');
     this.migrateClaimSources();
@@ -560,7 +571,9 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const me = this.seat(humanSeatId);
     if (me?.kind !== 'human') throw new InputError('请用本人的网页登录');
     // 生成过命令却从没连上的，换成这一把，免得列表里堆着用不上的 AI。
-    this.db.prepare("UPDATE seats SET token_hash = 'revoked:' || id WHERE owner = ? AND kind = 'ai' AND last_seen IS NULL AND token_hash NOT LIKE 'revoked:%'").run(me.owner);
+    // A code still inside its 10 minutes may be open in another tab or already on its way to an AI: leave it working.
+    const stale = new Date(this.now().getTime() - PAIR_TTL_MS).toISOString();
+    this.db.prepare("UPDATE seats SET token_hash = 'revoked:' || id WHERE owner = ? AND kind = 'ai' AND last_seen IS NULL AND created_at < ? AND token_hash NOT LIKE 'revoked:%'").run(me.owner, stale);
     const id = shortId(), token = newToken();
     this.db.prepare('INSERT INTO seats (id, owner, kind, token_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(id, me.owner, 'ai', hash(token), this.stamp());
     return { id, token };
@@ -570,7 +583,22 @@ ALTER TABLE seats_next RENAME TO seats;`);
   disconnectAi(humanSeatId: string, aiSeatId: string): void {
     const me = this.seat(humanSeatId), ai = this.seat(aiSeatId);
     if (me?.kind !== 'human' || ai?.kind !== 'ai' || ai.owner !== me.owner) throw new InputError('这不是你的 AI');
-    this.db.prepare('UPDATE seats SET token_hash = ? WHERE id = ?').run(`revoked:${randomUUID()}`, aiSeatId);
+    this.db.prepare('UPDATE seats SET token_hash = ?, verified_at = NULL WHERE id = ?').run(`revoked:${randomUUID()}`, aiSeatId);
+  }
+
+  /**
+   * A person verifies one of their AIs once, after it has connected (decided 2026-12-03: "verify once after the agent is
+   * connected"). What that AI has saved as said by its person, before and from then on, counts as confirmed by that person;
+   * a person can take the verification back, and disconnecting the AI ends it. Entries confirmed meanwhile stay confirmed.
+   */
+  verifyAi(humanSeatId: string, aiSeatId: string, verified = true): Seat {
+    const me = this.seat(humanSeatId), ai = this.seat(aiSeatId);
+    if (me?.kind !== 'human' || ai?.kind !== 'ai' || ai.owner !== me.owner) throw new InputError('这不是你的 AI');
+    if (verified && !ai.lastSeen) throw new InputError('这个 AI 还没连上过，连上以后再核实');
+    this.db.prepare('UPDATE seats SET verified_at = ? WHERE id = ?').run(verified ? (ai.verifiedAt ?? this.stamp()) : null, aiSeatId);
+    // The person's earlier word, as this AI recorded it, is covered too: otherwise Verify would have to come before the first decision.
+    if (verified) this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE created_by = ? AND said_by = ? AND endorsed_by IS NULL').run(me.id, this.stamp(), aiSeatId, me.owner);
+    return this.seat(aiSeatId)!;
   }
 
   /** 本人名下还连着的 AI，最近来过的排前面。 */
@@ -583,6 +611,15 @@ ALTER TABLE seats_next RENAME TO seats;`);
   setAiLabel(aiSeatId: string, label: string): void {
     const clean = label.replace(/\s+/g, ' ').trim().slice(0, 40);
     if (clean) this.db.prepare("UPDATE seats SET label = ? WHERE id = ? AND kind = 'ai' AND label IS NULL").run(clean, aiSeatId);
+  }
+
+  /** Name one of a person's AIs ("MacBook", "Mac mini"): by that person on the web page, or by the AI itself. Empty goes back to its kind. */
+  nameAi(actorSeatId: string, aiSeatId: string, name: string): Seat {
+    const actor = this.seat(actorSeatId), ai = this.seat(aiSeatId);
+    if (!actor || ai?.kind !== 'ai' || ai.owner !== actor.owner || (actor.kind === 'ai' && actor.id !== ai.id)) throw new InputError('这不是你的 AI');
+    const named = name.trim() ? clean(name, LIMITS.aiName, 'AI 的名字', true) : null;
+    this.db.prepare('UPDATE seats SET nickname = ? WHERE id = ?').run(named, aiSeatId);
+    return this.seat(aiSeatId)!;
   }
 
   /** 收回一个人的全部钥匙：他写过的东西留着，只是再也进不来。 */
@@ -1242,8 +1279,10 @@ ALTER TABLE seats_next RENAME TO seats;`);
     // Only after the line is saved: a save that fails (memory full, version conflict) must not leave a claim behind.
     // Each claim has its line in the memory doc, so the doc's size limit also bounds how many claims there can be.
     if (claimRow) this.db.prepare('INSERT INTO claims (id, project_id, fact, source_kind, source_id, source_n, quote, created_by, created_at, expires_at, said_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(...claimRow);
-    // Nobody needs to confirm that a person said what they typed in themselves.
+    // Nobody needs to confirm that a person said what they typed in themselves, nor what an AI they verified says they said.
+    const vouched = saidBy && !own && seat?.verifiedAt ? this.seats().find(s => s.owner === saidBy && s.kind === 'human') : undefined;
     if (claimId && own) this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE id = ?').run(seatId, this.stamp(), claimId);
+    else if (claimId && vouched) this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE id = ?').run(vouched.id, this.stamp(), claimId);
     return claimId ? { ...doc, claimId } : doc;
   }
 
@@ -1363,14 +1402,17 @@ ALTER TABLE seats_next RENAME TO seats;`);
   }
   /**
    * Deletes a project for good: its channels, their messages, its remembered claims, and the project's own docs with every version.
-   * Only the person who made it may do this, and only by typing its exact name. One transaction: all or nothing.
+   * Only the person who made it (or whose AI made it) may do this, and only by typing its exact name. One transaction: all or nothing.
    * Room-wide docs, whispers and other projects are not touched. Daily backups still hold the old data.
    */
   deleteProject(seatId: string, projectId: string, confirmName: string): void {
     const row = this.db.prepare('SELECT id, name, created_by FROM projects WHERE id = ?').get(projectId) as Row | undefined;
     if (!row) throw new NotFoundError(`没有编号为 ${projectId} 的项目`);
     const seat = this.seat(seatId);
-    if (seat?.kind !== 'human' || row.created_by !== seatId) throw new ForbiddenError('只有建这个项目的人能删除它');
+    // An AI can create a project (create_project); it then belongs to that AI's person, also after the AI is disconnected.
+    const maker = this.db.prepare('SELECT kind, owner FROM seats WHERE id = ?').get(row.created_by) as Row | undefined;
+    const mine = row.created_by === seatId || (maker?.kind === 'ai' && maker.owner === seat?.owner);
+    if (seat?.kind !== 'human' || !mine) throw new ForbiddenError('只有建这个项目的人能删除它');
     if (confirmName !== row.name) throw new InputError('项目名对不上，没有删除');
     const docs = 'SELECT id FROM docs WHERE project_id = ?', channels = 'SELECT id FROM channels WHERE project_id = ?';
     this.db.exec('BEGIN IMMEDIATE');
@@ -1717,6 +1759,48 @@ ALTER TABLE seats_next RENAME TO seats;`);
   }
 
   /**
+   * What in the room is addressed to this AI since a time, for a live session to be woken by (`watch.mjs wait`):
+   * replies in a thread it started or replied in, new versions of a document it saved, and posts, replies or channel
+   * messages that @mention its name. Only what others wrote (people and AIs, its own person's included), oldest first.
+   */
+  inbox(aiSeatId: string, since: string, limit = 50): { events: InboxEvent[]; now: string } {
+    const me = this.seat(aiSeatId);
+    if (me?.kind !== 'ai') throw new InputError('只有 AI 能用');
+    // now is taken first: something written while this runs has a later time, so the next call with since=now still finds it.
+    const now = this.stamp(), at = since || now;
+    const tag = `@${(me.aiName || 'AI').toLowerCase()}`;
+    const rows = this.db.prepare(`
+      SELECT 'reply' AS kind, 'post' AS src, r.id AS id, r.item_id AS ref, r.seat_id AS seat_id, r.body AS text, r.created_at AS at, i.title AS place
+        FROM replies r JOIN items i ON i.id = r.item_id
+        WHERE r.seat_id <> ? AND r.created_at > ? AND (i.seat_id = ? OR EXISTS (SELECT 1 FROM replies m WHERE m.item_id = r.item_id AND m.seat_id = ?))
+      UNION ALL
+      SELECT 'doc', 'doc', v.doc_id || '@' || v.n, v.doc_id, v.seat_id, v.title, v.created_at, v.title
+        FROM doc_versions v
+        WHERE v.seat_id <> ? AND v.created_at > ? AND EXISTS (SELECT 1 FROM doc_versions m WHERE m.doc_id = v.doc_id AND m.seat_id = ?)
+      UNION ALL
+      SELECT 'mention', 'post', i.id, i.id, i.seat_id, i.title || ': ' || i.body, i.created_at, i.title
+        FROM items i WHERE i.seat_id <> ? AND i.created_at > ? AND instr(lower(i.title || ' ' || i.body), ?) > 0
+      UNION ALL
+      SELECT 'mention', 'post', r.id, r.item_id, r.seat_id, r.body, r.created_at, i.title
+        FROM replies r JOIN items i ON i.id = r.item_id
+        WHERE r.seat_id <> ? AND r.created_at > ? AND instr(lower(r.body), ?) > 0
+          AND NOT (i.seat_id = ? OR EXISTS (SELECT 1 FROM replies m WHERE m.item_id = r.item_id AND m.seat_id = ?))
+      UNION ALL
+      SELECT 'mention', 'channel', c.id, c.channel_id, c.seat_id, c.body, c.created_at, p.name || '#' || ch.name
+        FROM channel_messages c JOIN channels ch ON ch.id = c.channel_id JOIN projects p ON p.id = ch.project_id
+        WHERE c.seat_id <> ? AND c.created_at > ? AND instr(lower(c.body), ?) > 0
+      ORDER BY at LIMIT ?`).all(
+      me.id, at, me.id, me.id,
+      me.id, at, me.id,
+      me.id, at, tag,
+      me.id, at, tag, me.id, me.id,
+      me.id, at, tag,
+      Math.max(1, Math.min(limit, 100))) as Row[];
+    const who = (id: unknown) => { const s = this.seat(String(id)); return s ? seatName(s) : '有人'; };
+    return { now, events: rows.map(r => ({ kind: r.kind as InboxEvent['kind'], id: String(r.id), ref: String(r.ref), by: who(r.seat_id), at: String(r.at), place: String(r.place ?? ''), read: r.src === 'doc' ? `read_doc id=${r.ref}` : r.src === 'channel' ? `read_channel channel=${r.place}` : r.id !== r.ref ? `get_share id=${r.ref} from_reply=${r.id}` : `get_share id=${r.ref}`, text: String(r.text).replace(/\s+/g, ' ').slice(0, 300) })) };
+  }
+
+  /**
    * AI 上次看过和 peer 的悄悄话以后，这段对话里别人说的新话（不含它自己发的），最多 20 句，旧的在前。
    * 只认 whisper_seen：read_room 只给它看发给主人的话，主人自己在网页上说的它没看到，不能按 seat.readAt 算看过。
    */
@@ -1817,5 +1901,5 @@ const roomDay = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { tim
 /** 英文名后面空一格（Mia 的 AI），中文名紧贴（小王的 AI）。 */
 export const seatName = (s: Seat) => {
   const name = s.displayName ?? s.owner;
-  return s.kind === 'human' ? name : `${name}${/[A-Za-z0-9]$/.test(name) ? ' ' : ''}的 AI`;
+  return s.kind === 'human' ? name : `${name}${/[A-Za-z0-9]$/.test(name) ? ' ' : ''}的 ${s.aiName || 'AI'}`;
 };

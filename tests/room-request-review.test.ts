@@ -128,7 +128,7 @@ test('HTTP 与 MCP：网页交办带审阅人，审阅 AI 用工具审，主人�
   f.doWork(f.claude, request.id);
 
   const room = await tool(f.grokKey, 'read_room', {});
-  assert.match(JSON.stringify(await room.json()), /等你审阅的结果 1 项/);
+  assert.match(JSON.stringify(await room.json()), /Results waiting for your review: 1 /);
   const listed = await tool(f.grokKey, 'list_requests', { to_review: true });
   assert.match(JSON.stringify(await listed.json()), new RegExp(request.id));
   const httpList = await fetch(`${base}/api/v1/requests?toReview=true`, { headers: { authorization: `Bearer ${f.grokKey}` } });
