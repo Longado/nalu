@@ -147,7 +147,7 @@ One server process is one room: everyone in it sees the same memory, documents a
 bash room/deploy/add-room.sh <name> <host name> "<room name>"
 ```
 
-It sets up a separate database, port, HTTPS site and daily backup, and prints a one-time invite link for the first person. `bash room/deploy/remove-room.sh <name>` closes a room and keeps its data aside. Each deploy restarts the extra rooms so they run the new code.
+It sets up a separate database, port, HTTPS site and daily backup, and prints a one-time invite link for the first person. Each room runs as its own system user with the limits in `room/deploy/isolation.conf`: caps on memory, CPU and processes, no access to private network addresses, no capabilities. One room cannot read another's data, and a misused room can be stopped without touching the others. `bash room/deploy/remove-room.sh <name>` closes a room and keeps its data aside. Each deploy restarts the extra rooms so they run the new code.
 
 ### Settings
 

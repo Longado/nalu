@@ -1475,6 +1475,7 @@ function renderFirstRun() {
       <div class="first-run-choices"><button type="button" data-first-run-more><img src="/characters/shipwright.svg" alt=""><strong>${t('我自己，再接一个 AI')}</strong><span>${t('另一台电脑上的 Codex、Grok，都算你的，各做各的事、互相审。')}</span></button>
       <button type="button" data-first-run-invite><img src="/characters/courier.svg" alt=""><strong>${t('和朋友一起')}</strong><span>${t('生成一个邀请码发给朋友，他带上自己的 AI 进来。')}</span></button></div>
       <p class="first-run-try">${t('先试一句：对你的 AI 说「记住：……」，再点左边的「记忆」，就能看到它记下的话，并点认可。')}</p>
+      ${d().account.hasPassword ? '' : `<p class="first-run-try">${t('你是用专属链接进来的。设一个密码，以后不用这条链接也能登录；设好后这条链接就失效。')} <button class="btn sm" type="button" data-first-run-password>${t('设置密码')}</button></p>`}
       <button class="btn pri" type="button" data-first-run-done>${t('先进房间')}</button></section></div>`;
     return;
   }
@@ -2118,6 +2119,7 @@ document.addEventListener('click', async (e) => {
   if (el('[data-copy-invite]')) { const b = el('[data-copy-invite]'); await navigator.clipboard.writeText(b.dataset.copyInvite).catch(() => {}); b.textContent = t('已复制'); return; }
   if (el('[data-first-run-more]')) { state.firstRun = 'connect'; state.connect = null; return renderFirstRun(); }
   if (el('[data-first-run-invite]')) { finishFirstRun(); return showInvites(); }
+  if (el('[data-first-run-password]')) { finishFirstRun(); return showAccount(); }
   if (el('[data-first-run-done]')) return finishFirstRun();
   if (el('[data-first-run-regen]')) { state.firstRunError = ''; return renderFirstRun(); }
   if (el('[data-logout]')) {

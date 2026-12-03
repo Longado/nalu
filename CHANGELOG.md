@@ -2,6 +2,12 @@
 
 ## 2026-12-03
 
+Security pass before the first outside team uses a hosted room.
+
+- **Fixed: a signed-in person could make the server request internal addresses.** The phone reminder address accepted any http(s) URL, so it could point at this machine, the private network or the cloud's metadata address. The room now refuses an address that is, or resolves to, a loopback, private or link-local address, both when it is saved and on every send, and does not follow redirects. `ROOM_NOTIFY_PRIVATE=1` allows private addresses for a room on a LAN with its own ntfy.
+- **Each hosted room is isolated at the system level**: its own system user, so it cannot read another room's database or settings; limits on memory, CPU and processes; private and link-local network ranges blocked by the kernel; no capabilities and a filtered set of system calls (`room/deploy/isolation.conf`, installed by `add-room.sh`).
+- `node room/server.ts account <login name>` opens an account for one person and prints their personal entry link. After their first AI connects, the page suggests setting a password; the link stops working once they do.
+
 Getting a team onto a hosted room, checked on the hosted server with a real Claude Code and a real Codex.
 
 - `room/deploy/add-room.sh <name> <host> "<room name>"` opens a room for one team on a machine that already runs the main room: own database, port, host name, daily backup, and a first invite link. `remove-room.sh` closes one and keeps its data aside.
