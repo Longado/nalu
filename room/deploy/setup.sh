@@ -40,7 +40,8 @@ ROOM_TZ=$ROOM_TZ
 # Shown on /privacy: who runs this room, how to reach them, where the data sits. Fill these in before inviting people.
 # ROOM_OPERATOR="Your name"
 # ROOM_CONTACT=you@example.com
-# ROOM_HOSTING="one server in …"
+# ROOM_HOSTING="On one server in …"
+# ROOM_HOSTING_ZH="…的一台服务器上"
 EOF
 
 cat > /etc/systemd/system/nalu.service <<EOF

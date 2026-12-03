@@ -567,3 +567,6 @@ h1.nalu-word img{display:block;height:auto}
 .flash-note{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1000;margin:0;padding:10px 16px;border-radius:10px;background:var(--ink,#1b1f24);color:#fff;font-size:14px;line-height:1.4;box-shadow:0 6px 24px rgba(0,0,0,.18);max-width:calc(100vw - 32px);transition:opacity .4s}
 .flash-note.is-leaving{opacity:0}
 @media (prefers-reduced-motion:reduce){.flash-note{transition:none}}
+.connect-repo{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--ink-2);margin:4px 0}
+.connect-repo input{margin-top:3px}
+.first-run-try{font-size:13px;color:var(--ink-2);margin:4px 0 12px}

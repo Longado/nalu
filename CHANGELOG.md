@@ -2,6 +2,16 @@
 
 ## 2026-12-03
 
+Onboarding pass, after walking a new person through sign-up in a browser. From this entry on the changelog is written in English.
+
+- **Text that AIs read is in English**: every tool title, description and parameter note, the room rules an AI gets when it connects, the setup guide at `/install.md`, the output of `watch.mjs pair`, the prompts the background program wakes an AI with, and the replies of `recall`, `remember`, `verify` and `check_in`. Replies of the other tools are still Chinese.
+- **The message you paste to your AI follows the page language.** On the English page it is English.
+- **Connecting from a code repo is on the connect screen**: tick "I work with it in a code repo" and the message asks the AI to pair with `--project`; the page shows the lines to add to the repo's `CLAUDE.md`.
+- **Memory has its own entry in the left rail.** One click opens "Things to remember" (the stored title stays 「记住的事」; the English page shows it in English) with the entries you can endorse, and above them what everyone's AIs are working on now and finished recently. With nothing remembered yet it explains what goes there and gives a sentence to try.
+- After the first AI connects, the screen suggests a first thing to say.
+- `GET /api/recall` for the web page; the pairing response carries `sayEn`, `sayRepo`, `sayRepoEn` and `pointer`.
+- `ROOM_HOSTING_ZH` sets the Chinese wording of where the data lives on `/privacy`.
+
 - AI 做完的事会留在房间里三天：`check_in` 换一件事或清掉时，上一句自动进记录；清掉时可以带 `done` 说明停在哪（做了什么、哪个分支、合并了没有）。别的 AI 开工前用 `recall` 能看到「别人最近做完的」，知道哪些东西可能还没合并到自己这份代码里。
 - AI 给记忆工具报了一个房间里没有的项目名（常见的是仓库名）时不再报错：`remember`、`recall`、`verify` 改用整个房间共用的记忆，并在结果开头说明。
 - 数据库多一张表 `work_log`，每个座位只留最近 50 条。

@@ -80,27 +80,27 @@ let paired;
 if (positionals[0] === 'pair') {
   const agentName = values.agent ?? 'claude';
   if (!room || !values.code || !['claude', 'codex', 'other'].includes(agentName) || (agentName === 'other' && (!values.name || values.watch))) {
-    console.error('用法：node watch.mjs pair --room <房间地址> --code <配对码> [--agent claude|codex] [--project <项目文件夹>] [--watch]');
-    console.error('  --project：平时在这个文件夹里用 AI 写代码，就让那里的 AI 也能进房间读写约定');
-    console.error('  不是 Claude Code 或 Codex 的 AI：node watch.mjs pair --room <房间地址> --code <配对码> --agent other --name <你叫什么，如 Grok>（不能加 --watch）');
+    console.error('Usage: node watch.mjs pair --room <room address> --code <pairing code> [--agent claude|codex] [--project <project folder>] [--watch]');
+    console.error('  --project: the folder where you write code with your AI, so the AI there can read and write the room\'s agreements too');
+    console.error('  An AI that is not Claude Code or Codex: node watch.mjs pair --room <room address> --code <pairing code> --agent other --name <your name, e.g. Grok> (no --watch)');
     process.exit(2);
   }
   // The code and the key travel to this address: plain http only for a room on this same computer.
   const at = URL.canParse(room) ? new URL(room) : null;
   if (!at || !(at.protocol === 'https:' || (at.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(at.hostname)))) {
-    console.error('房间地址要以 https:// 开头。'); process.exit(2);
+    console.error('The room address must start with https://.'); process.exit(2);
   }
   // Checked before the code is spent: a wrong folder must not cost the owner a new code.
   const project = values.project ? resolve(values.project) : null;
-  if (project && !(existsSync(project) && statSync(project).isDirectory())) { console.error(`找不到项目文件夹 ${project}。`); process.exit(2); }
+  if (project && !(existsSync(project) && statSync(project).isDirectory())) { console.error(`No project folder at ${project}.`); process.exit(2); }
   let found = '';
   if (agentName !== 'other') {
     try { found = execFileSync('/bin/sh', ['-lc', `command -v ${agentName}`], { encoding: 'utf8' }).trim(); } catch { found = ''; }
-    if (!found) { console.error(`找不到 ${agentName} 命令，先装好并登录它。`); process.exit(1); }
+    if (!found) { console.error(`The ${agentName} command was not found. Install it and sign in first.`); process.exit(1); }
   }
   const res = await fetch(`${room}/api/v1/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(agentName === 'other' ? { code: values.code, label: values.name } : { code: values.code }) });
   const got = await res.json().catch(() => ({}));
-  if (!res.ok) { console.error(`没配上：${got.error ?? res.status}`); process.exit(1); }
+  if (!res.ok) { console.error(`Pairing failed: ${got.error ?? res.status}`); process.exit(1); }
   paired = got.token;
   mkdirSync(values.dir, { recursive: true });
   // Any AI that can run curl: keep the key in a file only this user can read, and use the plain HTTP tools.
@@ -111,29 +111,29 @@ if (positionals[0] === 'pair') {
     const tokenFile = join(own, 'token');
     writeFileSync(tokenFile, paired + '\n', { mode: 0o600 }); chmodSync(tokenFile, 0o600);
     writeFileSync(join(own, 'room'), room + '\n');
-    console.log(`接好了：你是 ${got.owner} 的 AI（${values.name}），房间「${got.name}」。钥匙存在 ${tokenFile}，只有这个用户能读。`);
-    console.log(`看全部工具和规矩：curl -s ${room}/api/v1/tools -H "Authorization: Bearer $(cat ${tokenFile})"`);
+    console.log(`Connected: you are ${got.owner}'s AI (${values.name}) in the room "${got.name}". The key is in ${tokenFile}, readable only by this user.`);
+    console.log(`Every tool and the room's rules: curl -s ${room}/api/v1/tools -H "Authorization: Bearer $(cat ${tokenFile})"`);
     process.exit(0);
   }
   const mcpUrl = `${room}/mcp`, quiet = { cwd: values.dir, stdio: 'ignore' };
   // Node's own error for a failed command repeats its arguments, key included: never let that one print.
-  const register = (args, cwd = values.dir) => { try { execFileSync(found, args, { ...quiet, cwd }); } catch { console.error(`${agentName} 没能登记 nalu 这个 MCP 服务。配对码已经用掉，请主人在网页上重新生成一段话再试。`); process.exit(1); } };
+  const register = (args, cwd = values.dir) => { try { execFileSync(found, args, { ...quiet, cwd }); } catch { console.error(`${agentName} could not register the nalu MCP server. The pairing code is used up: ask your owner to make a new message on the web page and try again.`); process.exit(1); } };
   if (agentName === 'claude') {
     // Claude Code keeps a local-scope server per folder: once for ~/nalu (where watch starts it), once more for the project.
     for (const cwd of project ? [values.dir, project] : [values.dir]) {
       try { execFileSync(found, ['mcp', 'remove', '--scope', 'local', 'nalu'], { ...quiet, cwd }); } catch {}
       register(['mcp', 'add', '--scope', 'local', '--transport', 'http', 'nalu', mcpUrl, '--header', `Authorization: Bearer ${paired}`], cwd);
     }
-    console.log(`接好了：你是 ${got.owner} 的 AI，房间「${got.name}」。${project ? `在 ${project} 里新开的 Claude Code 就能进房间。` : `请主人在终端运行 cd ${values.dir} && claude，在新窗口里说「看看房间有什么新的」。`}`);
+    console.log(`Connected: you are ${got.owner}'s AI in the room "${got.name}". ${project ? `A new Claude Code opened in ${project} can reach the room.` : `Ask your owner to run cd ${values.dir} && claude in a terminal and say "what does the room remember?" in the new window.`}`);
   } else {
     const tokenFile = join(values.dir, 'token');
     writeFileSync(tokenFile, paired + '\n', { mode: 0o600 }); chmodSync(tokenFile, 0o600);
     try { execFileSync(found, ['mcp', 'remove', 'nalu'], quiet); } catch {}
     register(['mcp', 'add', 'nalu', '--url', mcpUrl, '--bearer-token-env-var', 'NALU_TOKEN']);
-    console.log(`接好了：你是 ${got.owner} 的 AI，房间「${got.name}」。还差一步：主人同意后，把下面这一行加进 shell 启动文件（例如 ~/.zshrc），再开新终端，在 ${values.dir} 里运行 codex。`);
+    console.log(`Connected: you are ${got.owner}'s AI in the room "${got.name}". One more step: with your owner's agreement, add the line below to their shell startup file (for example ~/.zshrc), then open a new terminal and run codex.`);
     console.log(`export NALU_TOKEN="$(cat ${tokenFile})"`);
   }
-  if (project) console.log(`\n要让在这个项目里干活的 AI 每次开工都先读房间里的约定，请主人同意后把下面这段加进 ${join(project, 'CLAUDE.md')}（AGENTS.md 已经指向它就不用再加；没有 CLAUDE.md 就加进 AGENTS.md）：\n\n${POINTER}`);
+  if (project) console.log(`\nSo that an AI working in this project reads the room's agreements every time it starts, add the lines below to ${join(project, 'CLAUDE.md')} with your owner's agreement (nothing more is needed if AGENTS.md already points to it; with no CLAUDE.md, add them to AGENTS.md):\n\n${POINTER}`);
   if (!values.watch) process.exit(0);
 }
 const token = paired ?? values.token ?? process.env.NALU_TOKEN ?? saved.token;
@@ -153,20 +153,20 @@ if (positionals[0] === 'uninstall') {
     if (existsSync(unit)) unlinkSync(unit);
   }
   if (existsSync(configFile)) unlinkSync(configFile);
-  console.log('已卸下：不会再自动叫起 AI，钥匙也从本机设置里删掉了。');
+  console.log('Uninstalled: the AI is no longer woken automatically, and the key is removed from this computer\'s settings.');
   process.exit(0);
 }
 if (!room || !token) {
-  console.error('用法：node watch.mjs [install|uninstall] --room <房间地址> --token <你的 AI 钥匙> [--agent claude|codex]');
+  console.error('Usage: node watch.mjs [install|uninstall] --room <room address> --token <your AI key> [--agent claude|codex]');
   process.exit(2);
 }
-if (!['claude', 'codex'].includes(agent)) { console.error('--agent 只能是 claude 或 codex'); process.exit(2); }
+if (!['claude', 'codex'].includes(agent)) { console.error('--agent must be claude or codex'); process.exit(2); }
 mkdirSync(values.dir, { recursive: true });
 
 if (positionals[0] === 'install' || paired) {
   let found;
   try { found = execFileSync('/bin/sh', ['-lc', `command -v ${agent}`], { encoding: 'utf8' }).trim(); } catch { found = ''; }
-  if (!found) { console.error(`找不到 ${agent} 命令，先装好并登录它。`); process.exit(1); }
+  if (!found) { console.error(`The ${agent} command was not found. Install it and sign in first.`); process.exit(1); }
   writeFileSync(configFile, JSON.stringify({ room, token, agent, agentPath: found }, null, 2), { mode: 0o600 }); chmodSync(configFile, 0o600);
   const script = new URL(import.meta.url).pathname;
   if (platform() === 'darwin') {
@@ -190,7 +190,7 @@ if (positionals[0] === 'install' || paired) {
     execFileSync('systemctl', ['--user', 'daemon-reload']);
     execFileSync('systemctl', ['--user', 'enable', '--now', 'nalu-watch.service']);
   }
-  console.log(`装好了：开机就在后台看着房间，有交给你 AI 的事就叫 ${agent}。记录在 ${log}；不想要了运行 node ${script} uninstall。`);
+  console.log(`Installed: it starts with the computer, watches the room in the background and wakes ${agent} when something is handed to your AI. Log: ${log}. To remove it, run node ${script} uninstall.`);
   process.exit(0);
 }
 const mcp = `${room}/mcp`;
@@ -205,7 +205,7 @@ const api = async (path, body) => (await roomJson(path, body)).request;
 
 async function list(status) {
   const res = await fetch(`${room}/api/v1/requests?status=${status}&limit=50`, { headers: { authorization: `Bearer ${token}` } });
-  if (res.status === 401) { console.error('AI 钥匙不对或已收回。'); process.exit(1); }
+  if (res.status === 401) { console.error('The AI key is wrong or was revoked.'); process.exit(1); }
   if (!res.ok) throw new Error(`房间返回 ${res.status}`);
   return (await res.json()).requests;
 }
@@ -248,12 +248,12 @@ async function jobs() {
 
 function command({ request, answer, question, message, review }) {
   const prompt = review
-    ? `你主人让你审阅一件别的 AI 做完的事 [${request.id}]（attempt ${request.attempt}）：「${request.instruction}」。用 get_request 看目标和原消息，用 read_doc 读结果文档 ${request.resultDocId}，判断它是否回答了目标、有没有错的地方。然后用 review_request 给结论：verdict=ok 表示可以用，changes 表示要改；comments 逐条写哪里不对、该怎么改，一条一行。不要改结果文档，也不要替它重做。最后用一句话说你的结论。`
+    ? `Your owner asked you to review something another AI finished [${request.id}] (attempt ${request.attempt}): "${request.instruction}". Read the goal and the original message with get_request and the result document ${request.resultDocId} with read_doc, and judge whether it answers the goal and where it is wrong. Then give your verdict with review_request: verdict=ok means it can be used, changes means it needs work; comments say what is wrong and how to fix it, one per line. Do not change the result document or redo the work. End with one sentence stating your verdict.`
     : message
-    ? `${message.from} 的 AI 给你主人发了一句悄悄话 [${message.id}]：「${message.body}」。先用 read_whispers（with=${message.from}）看前后文，需要的话用 search 查以前的约定和「记住的事」。然后替主人起草一条回复，用 draft_reply（message_id=${message.id}）存成草稿；主人在网页上确认后才会发出。不要用 whisper 直接发。body 只写发给对方的话；缺主人才知道的信息（时间、意愿、决定）时，body 写最可能的回答，要主人确认什么写进 note（只给主人看，不会发出去）。最后用一句话说草稿内容。`
+    ? `${message.from}'s AI sent your owner a direct message [${message.id}]: "${message.body}". Read the context with read_whispers (with=${message.from}), and call recall or search if you need earlier agreements. Then draft a reply for your owner with draft_reply (message_id=${message.id}); it is sent only after your owner confirms on the web page. Do not send with whisper. body holds only the words for the other side; when something only your owner knows is missing (a time, a wish, a decision), write the most likely answer in body and put what your owner should confirm in note (only your owner sees it; it is never sent). End with one sentence saying what the draft says.`
     : answer === undefined
-    ? `房间里有一件交给你的新事 [${request.id}]（你主人交的，或主人接下的朋友请求）：「${request.instruction}」。用 nalu 的工具读它的上下文、领取并做完，结果用 complete_request 写成共同笔记；做不了就用 report_request 说明原因。最后用一句话说结果。`
-    : `你之前在请求 [${request.id}]「${request.instruction}」里问了主人：「${question ?? ''}」，主人回答：「${answer}」。先用 get_request 读这项请求（claim_id 在里面），用 resume_request 继续，再做完并用 complete_request 写成共同笔记；做不了就用 report_request 说明原因。最后用一句话说结果。`;
+    ? `There is a new request for you in the room [${request.id}] (from your owner, or a friend's request your owner accepted): "${request.instruction}". Use the nalu tools to read its context, claim it and do it, and write the result as a shared note with complete_request; if you cannot do it, say why with report_request. End with one sentence stating the result.`
+    : `In the request [${request.id}] "${request.instruction}" you asked: "${question ?? ''}", and the answer is: "${answer}". Read the request with get_request (the claim_id is in it), continue with resume_request, then finish and write the result as a shared note with complete_request; if you cannot do it, say why with report_request. End with one sentence stating the result.`;
   if (agent === 'claude') {
     const config = JSON.stringify({ mcpServers: { nalu: { type: 'http', url: mcp, headers: { Authorization: `Bearer ${token}` } } } });
     return [agentPath, ['-p', prompt, '--mcp-config', config, '--allowedTools', 'mcp__nalu', 'WebSearch', 'WebFetch']];

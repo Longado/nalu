@@ -105,8 +105,8 @@ test('MCP 和网页：AI 带出处记、verify 核对，人在网页上认可', 
 
   assert.match(await call('remember', { fact: 'Grok 审稿', source: { kind: 'doc', id: doc.id }, quote: 'Grok 负责审' + '诗' }), /找不到/);
   const saved = await call('remember', { fact: 'Grok 审稿', source: { kind: 'doc', id: doc.id }, quote: 'Grok 负责审稿' });
-  const id = saved.match(/编号 \[([\w-]{8})\]，出处已核对/)![1];
-  assert.match(await call('verify', {}), /带出处的 1 条，主人认可 0 条，不成立 0 条/);
+  const id = saved.match(/Entry \[([\w-]{8})\]: the quote was checked against its source/)![1];
+  assert.match(await call('verify', {}), /With a source: 1\. Confirmed by a person: 0\. No longer hold: 0\./);
 
   const login = await fetch(`${base}/join?k=${mia.human}`, { redirect: 'manual' });
   const cookie = login.headers.get('set-cookie')!.split(';')[0];
@@ -120,7 +120,7 @@ test('MCP 和网页：AI 带出处记、verify 核对，人在网页上认可', 
   assert.notEqual(viaAiKey.status, 200, 'AI 钥匙不能认可');
 
   room.saveDoc(me.id, doc.id, { body: 'Claude 负责写和审。', base: 1 });
-  assert.match(await call('verify', {}), new RegExp(`不成立 1 条[\\s\\S]*\\[${id}\\] Grok 审稿：来源改过，引用的原话找不到了（Mia 认可过，已失效）`));
+  assert.match(await call('verify', {}), new RegExp(`No longer hold: 1\\.[\\s\\S]*\\[${id}\\] Grok 审稿: the source changed and the quoted words are no longer in it \\(Mia had confirmed it; that no longer counts\\)`));
   const http = (await (await fetch(`${base}/api/v1/verify`, { headers: { authorization: `Bearer ${mia.ai}` } })).json()) as any;
   assert.deepEqual([http.claims, http.endorsed, http.failing[0].problems], [1, 0, [{ code: 'quote_missing' }]]);
 });
@@ -186,13 +186,13 @@ test('MCP：said_by_owner 记下、recall 一次读全、verify 不再说没法�
     return async (name: string, args: Record<string, unknown>) => ((await client.callTool({ name, arguments: args })).content as { text: string }[])[0].text;
   };
   const miaCall = await connect(mia.ai), wangCall = await connect(wang.ai);
-  assert.match(await wangCall('recall', {}), /还没有记住的事/);
-  assert.match(await miaCall('remember', { fact: '不用 StormGlass，太贵', said_by_owner: true }), /记成 Mia 说的，等人在网页上确认/);
+  assert.match(await wangCall('recall', {}), /The room remembers nothing yet/);
+  assert.match(await miaCall('remember', { fact: '不用 StormGlass，太贵', said_by_owner: true }), /recorded as said by Mia; a person can confirm it on the web page/);
   await miaCall('check_in', { doing: '加限流' });
   const got = await wangCall('recall', {});
-  assert.match(got, /## 有人亲口说过、还没确认：照做，有冲突先问你的用户\n- \[[\w-]{8}\] 不用 StormGlass，太贵（Mia 说的）/);
-  assert.match(got, /## 别人现在在做（别改同一处，要改先问你的用户）\n- Mia 的 AI：加限流/);
-  assert.match(await wangCall('verify', {}), /主人亲口说、还没人确认的 1 条/);
+  assert.match(got, /## Said by a person, not confirmed yet[^\n]*\n- \[[\w-]{8}\] 不用 StormGlass，太贵 \(said by Mia\)/);
+  assert.match(got, /## Others are working on[^\n]*\n- Mia's AI: 加限流/);
+  assert.match(await wangCall('verify', {}), /Said by a person and not confirmed yet: 1 /);
   const http = (await (await fetch(`${base}/api/v1/recall`, { headers: { authorization: `Bearer ${wang.ai}` } })).json()) as any;
   assert.equal(http.said[0].saidBy, 'Mia');
 });
@@ -225,11 +225,11 @@ test('MCP：AI 报了不存在的项目，记忆工具不报错，改用房间�
   const call = async (name: string, args: Record<string, unknown>) => { const r = await client.callTool({ name, arguments: args }); return { error: Boolean(r.isError), text: (r.content as { text: string }[])[0].text }; };
   const saved = await call('remember', { fact: '时间一律 UTC', project: 'tidewatch', said_by_owner: true });
   assert.equal(saved.error, false);
-  assert.match(saved.text, /^房间里没有「tidewatch」这个项目，用的是整个房间共用的记忆[\s\S]*记下了/);
+  assert.match(saved.text, /^The room has no project named "tidewatch", so this used the memory shared by the whole room[\s\S]*Saved in "Things to remember"/);
   const got = await call('recall', { project: 'tidewatch' });
   assert.equal(got.error, false);
-  assert.match(got.text, /时间一律 UTC（Mia 说的）/);
+  assert.match(got.text, /时间一律 UTC \(said by Mia\)/);
   assert.equal((await call('verify', { project: 'tidewatch' })).error, false);
   await call('check_in', { doing: '', done: '写好了，没合并' });
-  assert.match((await call('check_in', { doing: '', done: '写好了' })).text, /做完的事记下了/);
+  assert.match((await call('check_in', { doing: '', done: '写好了' })).text, /What you finished is logged/);
 });
