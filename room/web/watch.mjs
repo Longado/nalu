@@ -37,6 +37,8 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   dir: { type: 'string', default: join(homedir(), 'nalu') },
   project: { type: 'string' },
   'codex-env': { type: 'boolean', default: false },
+  said: { type: 'boolean', default: false },
+  done: { type: 'string' },
   every: { type: 'string', default: '20' },
   once: { type: 'boolean', default: false },
 } });
@@ -74,7 +76,10 @@ if (positionals[0] === 'gate') {
 
 const configFile = join(values.dir, 'watch.json');
 const saved = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {};
-const room = (values.room ?? process.env.NALU_URL ?? saved.room)?.replace(/\/$/, '');
+// A paired AI's folder: <dir> for Claude Code and Codex, <dir>/<name in lowercase> for any other AI (--name).
+const ownDir = values.name ? join(values.dir, values.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'ai') : values.dir;
+const kept = file => { try { return readFileSync(join(ownDir, file), 'utf8').trim() || undefined; } catch { return undefined; } };
+const room = (values.room ?? process.env.NALU_URL ?? saved.room ?? (positionals[0] === 'pair' ? undefined : kept('room')))?.replace(/\/$/, '');
 
 // pair: trade the one-time code for this AI's key and connect the AI to the room from ~/nalu.
 let paired;
@@ -116,6 +121,7 @@ if (positionals[0] === 'pair') {
     console.log(`Every tool and the room's rules: curl -s ${room}/api/v1/tools -H "Authorization: Bearer $(cat ${tokenFile})"`);
     process.exit(0);
   }
+  writeFileSync(join(values.dir, 'room'), room + '\n');
   const mcpUrl = `${room}/mcp`, quiet = { cwd: values.dir, stdio: 'ignore' };
   // Node's own error for a failed command repeats its arguments, key included: never let that one print.
   const register = (args, cwd = values.dir) => { try { execFileSync(found, args, { ...quiet, cwd }); } catch { console.error(`${agentName} could not register the nalu MCP server. The pairing code is used up: ask your owner to make a new message on the web page and try again.`); process.exit(1); } };
@@ -125,6 +131,8 @@ if (positionals[0] === 'pair') {
       try { execFileSync(found, ['mcp', 'remove', '--scope', 'local', 'nalu'], { ...quiet, cwd }); } catch {}
       register(['mcp', 'add', '--scope', 'local', '--transport', 'http', 'nalu', mcpUrl, '--header', `Authorization: Bearer ${paired}`], cwd);
     }
+    const keyFile = join(values.dir, 'token');
+    writeFileSync(keyFile, paired + '\n', { mode: 0o600 }); chmodSync(keyFile, 0o600);
     console.log(`Connected: you are ${got.owner}'s AI in the room "${got.name}". ${project ? `A new Claude Code opened in ${project} can reach the room.` : `Ask your owner to run cd ${values.dir} && claude in a terminal and say "what does the room remember?" in the new window.`}`);
   } else {
     const tokenFile = join(values.dir, 'token');
@@ -152,7 +160,44 @@ if (positionals[0] === 'pair') {
   if (project) console.log(`\nSo that an AI working in this project reads the room's agreements every time it starts, add the lines below to ${join(project, 'CLAUDE.md')} with your owner's agreement (nothing more is needed if AGENTS.md already points to it; with no CLAUDE.md, add them to AGENTS.md):\n\n${POINTER}`);
   if (!values.watch) process.exit(0);
 }
-const token = paired ?? values.token ?? process.env.NALU_TOKEN ?? saved.token;
+const token = paired ?? values.token ?? process.env.NALU_TOKEN ?? saved.token ?? kept('token');
+
+// The room's tools from a terminal, for an AI that has no MCP client or a person who wants to look:
+//   node watch.mjs tools | whoami | recall [project] | remember "<fact>" [--said] | check-in "<doing>" [--done "<where it was left>"] | call <tool> ['<json>']
+// Uses the key this computer got when the AI was paired (add --name <your name> if you paired with one).
+const CLI = ['tools', 'whoami', 'recall', 'remember', 'check-in', 'call'];
+if (CLI.includes(positionals[0])) {
+  if (!room || !token) { console.error('No paired AI found here. Pair first (see /install.md on your room), or pass --room and --token; an AI paired with --name needs the same --name.'); process.exit(2); }
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const fail = async res => { const body = await res.json().catch(() => ({})); console.error(body.error?.message ?? body.error ?? body.content?.[0]?.text ?? `The room answered ${res.status}`); process.exit(1); };
+  const call = async (tool, args) => {
+    const res = await fetch(`${room}/api/v1/tools/${tool}`, { method: 'POST', headers, body: JSON.stringify(args) });
+    if (!res.ok) await fail(res);
+    console.log((await res.json()).content?.map(part => part.text ?? `[${part.type}]`).join('\n') ?? '');
+  };
+  const [command, first, second] = positionals;
+  if (command === 'tools') {
+    const res = await fetch(`${room}/api/v1/tools`, { headers });
+    if (!res.ok) await fail(res);
+    for (const tool of (await res.json()).tools) console.log(`${tool.name.padEnd(28)}${tool.description.split(/(?<=\.)\s/)[0].slice(0, 110)}`);
+  } else if (command === 'whoami') {
+    const res = await fetch(`${room}/api/v1/me`, { headers });
+    if (!res.ok) await fail(res);
+    const me = await res.json();
+    console.log(`${me.name} in the room "${me.room}" (${room}). Owner: ${me.owner}.`);
+  } else if (command === 'recall') await call('recall', first ? { project: first } : {});
+  else if (command === 'remember') {
+    if (!first) { console.error('Usage: remember "<one fact>" [--said]   (--said: your owner told you this directly)'); process.exit(2); }
+    await call('remember', { fact: first, ...(values.said ? { said_by_owner: true } : {}) });
+  } else if (command === 'check-in') await call('check_in', { doing: first ?? '', ...(values.done ? { done: values.done } : {}) });
+  else {
+    if (!first) { console.error("Usage: call <tool> ['<json arguments>']   (list them with: tools)"); process.exit(2); }
+    let args = {};
+    if (second) { try { args = JSON.parse(second); } catch { console.error('The arguments must be one JSON object, for example \'{"query":"limiter"}\'.'); process.exit(2); } }
+    await call(first, args);
+  }
+  process.exit(0);
+}
 const agent = values.agent ?? saved.agent ?? 'claude';
 const agentPath = saved.agentPath && saved.agent === agent ? saved.agentPath : agent;
 // install: remember the settings (readable only by you) and start watch at login, in the background.

@@ -511,3 +511,14 @@ test('a reminder address cannot point inside the machine or a private network', 
   assert.equal((await (await mia('/api/room')).json() as any).account.notifyUrl ?? null, null, 'a refused address is not saved');
   assert.ok(base);
 });
+
+test('an AI can ask the room who it is, and the terminal commands are served under both names', async (t) => {
+  const { room, base } = await setup(t);
+  const mia = room.invite('Mia');
+  const me = (await (await fetch(`${base}/api/v1/me`, { headers: { authorization: `Bearer ${mia.ai}` } })).json()) as any;
+  assert.deepEqual([me.owner, me.kind, me.name, me.room], ['Mia', 'ai', "Mia's AI", '测试房间']);
+  assert.equal((await fetch(`${base}/api/v1/me`)).status, 401);
+  const [watch, nalu] = await Promise.all(['/watch.mjs', '/nalu.mjs'].map(async p => (await fetch(`${base}${p}`)).text()));
+  assert.equal(watch, nalu);
+  for (const command of ["'whoami'", "'recall'", "'remember'", "'check-in'", "'call'"]) assert.ok(watch.includes(command), command);
+});

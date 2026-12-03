@@ -240,3 +240,24 @@ test('a plain line written in the old full-width form is still replaced, not dup
   const saved = room.remember(miaAi.id, '周五发版', null, { saidByOwner: true });
   assert.match(saved.body, new RegExp(`^- \\S+ 周五发版 \\(Mia's AI, said by Mia\\) \\[${saved.claimId}\\]$`));
 });
+
+test('a person saving a plain sentence is recorded as having said it, already confirmed; a finished request shows in recall', async (t) => {
+  const room = new Room(':memory:');
+  const mia = room.invite('Mia'), wang = room.invite('小王');
+  const server = createRoomServer(room, { name: '测试', publicUrl: 'http://localhost', trustProxy: false });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const login = await fetch(`${base}/join?k=${mia.human}`, { redirect: 'manual' });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const saved = await fetch(`${base}/api/v1/memory`, { method: 'POST', body: JSON.stringify({ fact: '周二才发版' }), headers: { cookie, 'content-type': 'application/json', origin: base } });
+  assert.equal(saved.status, 201);
+  const claim = ((await saved.json()) as any).claim;
+  assert.deepEqual([claim.saidBy, claim.endorsed], ['Mia', true]);
+  const wangAi = room.seatByToken(wang.ai)!;
+  assert.deepEqual(room.recall(wangAi.id).confirmed.map(c => c.fact), ['周二才发版']);
+  assert.match(room.doc(((room as any).memoryDoc(null)).id)!.body, /^- \S+ 周二才发版 \(Mia\) \[[\w-]{8}\]$/);
+
+  room.logWork(room.seatByToken(mia.ai)!.id, 'Finished a request: "Plan", shared document [abc].');
+  assert.match(room.recall(wangAi.id).finished[0].text, /Finished a request: "Plan"/);
+});

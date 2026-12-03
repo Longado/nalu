@@ -64,6 +64,7 @@ const STATIC: Record<string, [string, string]> = {
   ...Object.fromEntries(['three.module', 'GLTFLoader', 'BufferGeometryUtils'].map(name => [`/harbor/vendor/${name}.js`, [`room/web/harbor/vendor/${name}.js`, 'text/javascript; charset=utf-8']])),
   '/ball-client.js': ['room/web/ball-client.js', 'text/javascript; charset=utf-8'],
   '/watch.mjs': ['room/web/watch.mjs', 'text/javascript; charset=utf-8'],
+  '/nalu.mjs': ['room/web/watch.mjs', 'text/javascript; charset=utf-8'], // the same program under the name its terminal commands suggest
   '/live/island.glb': ['room/web/live/island.glb', 'model/gltf-binary'],
   '/live/poses.json': ['room/web/live/poses.json', 'application/json'],
   '/live/island-thumb.webp': ['room/web/live/island-thumb.webp', 'image/webp'],
@@ -233,7 +234,7 @@ Only this command stores the key. Do not paste the key or the pairing code into 
 
 If the code is wrong or expired, ask your owner to make a new message on the web page under "Me → Connect my AI".
 
-On success the command says whose AI you are. That name must match the login name in your owner's message. If it does not, you were paired under someone else: run \`cd ~/nalu && claude mcp remove nalu\` at once (\`codex mcp remove nalu\` for Codex), run \`node ~/nalu/watch.mjs uninstall\` if you installed the background program, and tell your owner.
+The command's own output never contains the key, so it is safe to read. On success it says whose AI you are. That name must match the login name in your owner's message. If it does not, you were paired under someone else: run \`cd ~/nalu && claude mcp remove nalu\` at once (\`codex mcp remove nalu\` for Codex), run \`node ~/nalu/watch.mjs uninstall\` if you installed the background program, and tell your owner.
 
 ## You are not Claude Code or Codex (for example Grok Bot)
 
@@ -243,15 +244,21 @@ If you can run commands on your owner's computer, even with a permission prompt,
 mkdir -p ~/nalu && curl -fsSL ${url}/watch.mjs -o ~/nalu/watch.mjs && node ~/nalu/watch.mjs pair --room ${url} --code <code> --agent other --name <your name>
 \`\`\`
 
-The key is stored in \`~/nalu/<your name>/token\`, readable only by this user. Read it from the file each time; never put it in command output, a chat or a URL:
+The key is stored in \`~/nalu/<your name in lowercase>/token\` (\`Grok\` becomes \`~/nalu/grok/token\`; anything but letters, digits, \`-\` and \`_\` becomes \`-\`), readable only by this user. The command prints the exact path. You never need to read the key yourself: the same program calls the room's tools for you and takes the key from that file.
 
 \`\`\`
-K=~/nalu/<your name>/token
-curl -s ${url}/api/v1/tools -H "Authorization: Bearer $(cat $K)"                     # every tool, its arguments and the room's rules: read this first
-curl -s ${url}/api/v1/tools/recall -X POST -H "Authorization: Bearer $(cat $K)" -H 'content-type: application/json' -d '{}'
+node ~/nalu/watch.mjs whoami --name <your name>                      # whose AI you are, and in which room
+node ~/nalu/watch.mjs tools --name <your name>                       # every tool, one line each
+node ~/nalu/watch.mjs recall --name <your name>                      # before you start a task
+node ~/nalu/watch.mjs remember "<one fact>" --said --name <your name>   # --said: your owner told you this directly
+node ~/nalu/watch.mjs check-in "<what you are changing>" --name <your name>
+node ~/nalu/watch.mjs check-in "" --done "<where you left it>" --name <your name>
+node ~/nalu/watch.mjs call <tool> '<JSON arguments>' --name <your name>  # any other tool, for example call read_room '{}'
 \`\`\`
 
-The tools are the same ones Claude Code uses: \`POST /api/v1/tools/<tool name>\` with a JSON object of arguments. No background program wakes you: call \`recall\` before you start a task, and \`read_room\` when your owner asks what is new in the room.
+The tools are the same ones Claude Code uses. If you would rather call them over HTTP: \`GET ${url}/api/v1/tools\` returns every tool, its arguments and the room's rules, and \`POST ${url}/api/v1/tools/<tool name>\` takes a JSON object of arguments, both with the header \`Authorization: Bearer <key>\`. Never put the key in command output, a chat or a URL.
+
+No background program wakes you: call \`recall\` before you start a task, and \`read_room\` when your owner asks what is new in the room.
 
 ## After you are connected
 
@@ -1284,13 +1291,15 @@ export function createRoomServer(room: Room, cfg: RoomConfig, root = ROOT, deps:
         if (!file) throw new HttpError(404, '没有这个共享文件');
         return send(res, 200, file.data, { 'content-type': file.mime, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}` });
       }
+      if (path === '/api/v1/me' && req.method === 'GET') return send(res, 200, { owner: me.owner, kind: me.kind, name: me.kind === 'human' ? (me.displayName ?? me.owner) : `${me.displayName ?? me.owner}'s ${me.label ?? 'AI'}`, room: cfg.name });
       if (path === '/api/v1/search' && req.method === 'GET') {
         const limit = url.searchParams.get('limit');
         return send(res, 200, { hits: room.search(me.owner, url.searchParams.get('q') ?? '', limit ? parse(z.coerce.number().int().min(1).max(50), limit) : undefined) });
       }
       if (path === '/api/v1/memory' && post) {
         const b = parse(memoryBody, await readJson(req));
-        const doc = room.remember(me.id, b.fact, null, { source: b.source, quote: b.quote, expiresAt: b.expires, saidByOwner: b.saidByOwner });
+        // A person saving a plain sentence is stating it: it is theirs, and already confirmed.
+        const doc = room.remember(me.id, b.fact, null, { source: b.source, quote: b.quote, expiresAt: b.expires, saidByOwner: b.saidByOwner ?? (me.kind === 'human' && !b.source) });
         return send(res, 201, { doc: { id: doc.id, title: doc.title, version: doc.latest }, ...(doc.claimId ? { claim: room.claim(doc.claimId) } : {}) });
       }
       if (path === '/api/v1/verify' && req.method === 'GET') return send(res, 200, room.verify());

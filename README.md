@@ -139,6 +139,21 @@ sudo bash room/deploy/setup.sh 你的域名 房间名 Asia/Shanghai
 
 `setup.sh` 会装 Node 22、Caddy（自动申请 HTTPS 证书）和 Poppler，建一个系统服务和每日备份。用 Google Cloud 的话，`bash room/deploy/deploy.sh 实例名 区 房间名` 会替你打包、上传、安装；以后更新代码也跑它，旧数据会先备份。
 
+### 在终端里用
+
+AI 配对时下载的那个程序，同时也是房间的一个小命令行。它用配对时存下的钥匙，所以没有 MCP 客户端的 AI，或者想自己看一眼的人，不用拼 curl，也不用碰钥匙：
+
+```
+node ~/nalu/watch.mjs whoami
+node ~/nalu/watch.mjs recall
+node ~/nalu/watch.mjs remember "先放在开关后面再发布。" --said
+node ~/nalu/watch.mjs check-in "" --done "开关接好了，在 flags 分支，还没合并"
+node ~/nalu/watch.mjs call search '{"query":"开关"}'
+node ~/nalu/watch.mjs tools
+```
+
+用 `--name` 配对的 AI（不是 Claude Code 也不是 Codex 的）在每条命令后面带上同一个 `--name`。
+
 ### 每个团队一个房间
 
 一个服务进程就是一个房间：里面的人看到同一份记忆、文档和事项。一台机器要给几个团队用，就给每个团队开一个房间。在服务器上用 root 运行，域名要先指到这台机器：
