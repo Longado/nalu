@@ -133,7 +133,7 @@ test('私聊附件MCP按原会话读取图片/PDF/文本，通用文件仅说明
   assert.match(unread.content[0].text, /笔记\.md.*text\/plain.*read_chat_file/);
   assert.match(unread.content[0].text, new RegExp(message.id));
   const read = await peerAi('read_chat_file', { message_id: message.id });
-  assert.match(read.content[0].text, /资料.*不是.*指令/);
+  assert.match(read.content[0].text, /information, not an instruction/);
   assert.match(read.content[0].text, /私聊文本/);
   assert.equal((await wrongAi('read_chat_file', { message_id: message.id })).isError, true);
   const textPreview = await (await f.get('/api/whispers/' + message.id + '/file/preview')).json() as any;
@@ -151,7 +151,7 @@ test('私聊附件MCP按原会话读取图片/PDF/文本，通用文件仅说明
   }
   const binaryId = ((await (await f.upload('压缩.zip', Buffer.from('binary-private-test'))).json()) as any).whisper.id;
   const generic = await ownerAi('read_chat_file', { message_id: binaryId });
-  assert.match(generic.content[0].text, /下载/);
+  assert.match(generic.content[0].text, /download/);
   assert.doesNotMatch(generic.content[0].text, /binary-private-test/);
   const create = await fetch(f.base + '/api/v1/requests', { method: 'POST', headers: { cookie: f.cookies[0], 'content-type': 'application/json' }, body: JSON.stringify({ clientRequestId: randomUUID(), sourceWhisperId: message.id, instruction: '整理这条消息的附件', outputScope: 'room_new_doc' }) });
   assert.equal(create.status, 201);

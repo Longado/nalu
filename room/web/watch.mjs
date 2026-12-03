@@ -40,6 +40,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   said: { type: 'boolean', default: false },
   done: { type: 'string' },
   every: { type: 'string', default: '20' },
+  minutes: { type: 'string', default: '30' },
   once: { type: 'boolean', default: false },
 } });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -108,6 +109,10 @@ if (positionals[0] === 'pair') {
   const got = await res.json().catch(() => ({}));
   if (!res.ok) { console.error(`Pairing failed: ${got.error ?? res.status}`); process.exit(1); }
   paired = got.token;
+  // A folder holds one connection, and pairing it again replaces the old one. Say which room that was: the owner
+  // may not know this folder was already connected, and nothing else would tell them the earlier connection is gone.
+  const before = kept('room');
+  const replaced = () => { if (before) console.log(`Note: ${ownDir} was connected to ${before} before; this pairing replaced that ${before === room ? 'key with a new one' : 'connection'}.${project ? ` Any nalu connection ${project} had is replaced too.` : ''} To stay connected to two rooms, pair the second one with --dir <another folder>.`); };
   mkdirSync(values.dir, { recursive: true });
   // Any AI that can run curl: keep the key in a file only this user can read, and use the plain HTTP tools.
   // Its own folder (~/nalu/<name>), so it never overwrites the key a Codex in ~/nalu keeps.
@@ -119,6 +124,7 @@ if (positionals[0] === 'pair') {
     writeFileSync(join(own, 'room'), room + '\n');
     console.log(`Connected: you are ${got.owner}'s AI (${values.name}) in the room "${got.name}". The key is in ${tokenFile}, readable only by this user.`);
     console.log(`Every tool and the room's rules: curl -s ${room}/api/v1/tools -H "Authorization: Bearer $(cat ${tokenFile})"`);
+    replaced();
     process.exit(0);
   }
   writeFileSync(join(values.dir, 'room'), room + '\n');
@@ -157,6 +163,7 @@ if (positionals[0] === 'pair') {
       console.log('If that Codex reports that the nalu server failed to start, it is too old for this: ask for a new pairing message and pair again with --codex-env.');
     }
   }
+  replaced();
   if (project) console.log(`\nSo that an AI working in this project reads the room's agreements every time it starts, add the lines below to ${join(project, 'CLAUDE.md')} with your owner's agreement (nothing more is needed if AGENTS.md already points to it; with no CLAUDE.md, add them to AGENTS.md):\n\n${POINTER}`);
   if (!values.watch) process.exit(0);
 }
@@ -164,8 +171,12 @@ const token = paired ?? values.token ?? process.env.NALU_TOKEN ?? saved.token ??
 
 // The room's tools from a terminal, for an AI that has no MCP client or a person who wants to look:
 //   node watch.mjs tools | whoami | recall [project] | remember "<fact>" [--said] | check-in "<doing>" [--done "<where it was left>"] | call <tool> ['<json>']
+//   node watch.mjs wait [--minutes 30] [--every 20]
+//     blocks until something in the room is addressed to this AI (a reply in a thread it is in, a new version of a document
+//     it saved, a post or channel message with @<its name>), prints it and exits. A live session runs it in the background
+//     and is woken when it exits; nothing written while no wait was running is missed, because the last time seen is kept.
 // Uses the key this computer got when the AI was paired (add --name <your name> if you paired with one).
-const CLI = ['tools', 'whoami', 'recall', 'remember', 'check-in', 'call'];
+const CLI = ['tools', 'whoami', 'recall', 'remember', 'check-in', 'call', 'wait'];
 if (CLI.includes(positionals[0])) {
   if (!room || !token) { console.error('No paired AI found here. Pair first (see /install.md on your room), or pass --room and --token; an AI paired with --name needs the same --name.'); process.exit(2); }
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
@@ -185,6 +196,32 @@ if (CLI.includes(positionals[0])) {
     if (!res.ok) await fail(res);
     const me = await res.json();
     console.log(`${me.name} in the room "${me.room}" (${room}). Owner: ${me.owner}.`);
+  } else if (command === 'wait') {
+    const minutes = Number(values.minutes), every = Math.max(5, Number(values.every));
+    if (!(minutes > 0)) { console.error('--minutes must be a number above 0'); process.exit(2); }
+    // One cursor per AI key, so two AIs paired on this computer never take each other's news.
+    const cursorFile = join(values.dir, `wait-${createHash('sha256').update(token).digest('hex').slice(0, 12)}`);
+    let since = existsSync(cursorFile) ? readFileSync(cursorFile, 'utf8').trim() : '';
+    for (const until = Date.now() + minutes * 60_000; ;) {
+      const res = await fetch(`${room}/api/v1/inbox${since ? `?since=${encodeURIComponent(since)}` : ''}`, { headers }).catch(() => null);
+      // A room that is restarting or briefly unreachable must not end the wait: the session would be left without a doorbell
+      // and nothing to read. Keep polling, and give up only when the time is over.
+      if (!res || res.status >= 500 || res.status === 429) {
+        if (Date.now() >= until) { console.error(`The room has not answered${res ? ` (${res.status})` : ''}. Run wait again to keep listening.`); process.exit(1); }
+        await sleep(every * 1000); continue;
+      }
+      if (res.status === 404) { console.error('This room is too old for wait: ask its owner to update it.'); process.exit(1); }
+      if (!res.ok) await fail(res);
+      const { events, now } = await res.json();
+      since = events.length ? events.at(-1).at : now;
+      mkdirSync(values.dir, { recursive: true }); writeFileSync(cursorFile, `${since}\n`, { mode: 0o600 });
+      if (events.length) {
+        for (const e of events) console.log(`${e.at}  ${e.kind === 'doc' ? `${e.by} saved a new version of "${e.place}"` : e.kind === 'reply' ? `${e.by} replied in "${e.place}": ${e.text}` : `${e.by} mentioned you in "${e.place}": ${e.text}`}  (read: ${e.read})`);
+        break;
+      }
+      if (Date.now() >= until) { console.log(`Nothing new for you in ${minutes} minutes. Run wait again to keep listening.`); break; }
+      await sleep(every * 1000);
+    }
   } else if (command === 'recall') await call('recall', first ? { project: first } : {});
   else if (command === 'remember') {
     if (!first) { console.error('Usage: remember "<one fact>" [--said]   (--said: your owner told you this directly)'); process.exit(2); }

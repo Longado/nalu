@@ -25,7 +25,16 @@ const plural = (n, one, many) => `${n} ${Number(n) === 1 ? one : many}`;
 
 /** Chinese source → English. Keep entries in the order they appear in room.js. */
 export const EN = {
+  '每个房间的账号是分开的：别的 Nalu 房间的名字和密码在这里登不进。第一次来这个房间，用邀请链接或邀请码加入。': 'Each room has its own accounts: a name and password from another Nalu room do not work here. New to this room? Join with an invite link or code.',
   // —— people and their AIs ——
+  '改名': 'Rename',
+  '已核实': 'Verified',
+  '核实': 'Verify',
+  '取消核实': 'Unverify',
+  '核实一次：它记下的“你说过的话”（之前的和以后的）都算你确认过': 'Verify once: what it records as said by you, before and from now on, counts as confirmed by you',
+  '取消核实后，它记下的“你说过的话”要你一条条确认': 'Once unverified, what it records as said by you waits for you to confirm each entry',
+  '给 {ai} 改名': 'Rename {ai}',
+  '给这个 AI 起个名字，比如它在哪台电脑上（最多 24 个字，留空就用它的类型）': 'Name this AI, for example after the computer it runs on (at most 24 characters; leave empty to use its kind)',
   '你': 'you', '还没接 AI': 'No AI connected yet',
   // —— pixel avatars ——
   '头像': 'Avatar', '选一个头像': 'Pick an avatar',
@@ -180,6 +189,7 @@ export const EN = {
   '现在还是空的。对你的 AI 说一句试试：': 'It is empty for now. Try saying this to your AI:',
   '记住：我们的时间一律用 UTC。': 'Remember that all our times are in UTC.',
   '我在一个代码仓库里和它一起干活，让它在那里也能读写大家的约定': 'I work with it in a code repo, and want it to read and write our agreements there too',
+  '让它在这台电脑上装个后台小程序，我在网页上交给它的事会自动叫醒它': 'Have it install the background program on this computer, so that what I hand it on the web page wakes it',
   '它接好以后，把下面几行加进那个仓库的 CLAUDE.md（或 AGENTS.md）。以后在那里开工的 AI 会先读约定。': 'Once it is connected, add the lines below to that repo\'s CLAUDE.md (or AGENTS.md). From then on an AI starting work there reads the agreements first.',
   '先试一句：对你的 AI 说「记住：……」，再点左边的「记忆」，就能看到它记下的话，并点认可。': 'Try this first: tell your AI "Remember that …", then open Memory on the left to see what it saved and endorse it.',
   '{n} 条不成立': ({ n }) => `${n} no longer ${Number(n) === 1 ? 'holds' : 'hold'}`,
@@ -683,6 +693,7 @@ export const SERVER_EN = {
   '项目名对不上，没有删除': "The project name didn't match, so nothing was deleted",
   // AIs, hand to AI, remote
   '这不是你的 AI': "That's not your AI",
+  '这个 AI 还没连上过，连上以后再核实': 'This AI has not connected yet. Verify it after it connects.',
   '自己的 AI 直接用就行': 'Your own AI: just use it directly',
   '只有电脑的主人能决定': 'Only the owner of the computer can decide',
   '只有电脑的主人能改': 'Only the owner of the computer can change this',
@@ -731,7 +742,7 @@ export const SERVER_EN = {
 
 /** Field names the server puts into “{what}不能为空” and friends. */
 const FIELDS = {
-  '名字': 'Name', '昵称': 'Display name', '标题': 'Title', '内容': 'Content', '回复': 'Reply', '消息': 'Message', '悄悄话': 'Message',
+  '名字': 'Name', 'AI 的名字': "The AI's name", '昵称': 'Display name', '标题': 'Title', '内容': 'Content', '回复': 'Reply', '消息': 'Message', '悄悄话': 'Message',
   '文档标题': 'Doc title', '事项标题': 'To-do title', '项目名': 'Project name', '频道名': 'Channel name', '说明': 'Description',
   '要做的事': 'What to do', '补充说明': 'Extra details', '补充回答': 'Your answer', '补充问题': 'Question', '原因': 'Reason',
   '审阅意见': 'Review feedback', '目标': 'Goal', '在做什么': 'Status', '笔记正文': 'Note', '摘要': 'Summary', '文件': 'File',

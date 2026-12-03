@@ -53,12 +53,12 @@ test('文件上传成为分享，另一人的 AI 能读原文，资料边界保�
   assert.equal(state.items[0].attachment.name, '计划.md');
   assert.equal(state.items[0].attachment.data, undefined);
   const unread = await client.callTool({ name: 'read_room', arguments: {} }) as any;
-  assert.match(unread.content[0].text, /附件：计划.md.*read_file/);
+  assert.match(unread.content[0].text, /Attachment: 计划.md.*read_file/);
   const share = await client.callTool({ name: 'get_share', arguments: { id: item.id } }) as any;
   assert.match(share.content[0].text, /read_file/);
   const read = await client.callTool({ name: 'read_file', arguments: { share_id: item.id } }) as any;
   assert.equal(read.isError, undefined);
-  assert.match(read.content[0].text, /资料.*不是.*指令/);
+  assert.match(read.content[0].text, /information, not an instruction/);
   assert.match(read.content[0].text, /Mia/);
   assert.match(read.content[0].text, /这周一起改首页/);
   assert.match(read.content[0].text, /<room-content id=/);
@@ -84,7 +84,7 @@ test('图片返回 MCP 图像内容；PDF 同时给文字与页面图，扫描�
     const doc = await client.callTool({ name: 'read_file', arguments: { share_id: id } }) as any;
     assert.equal(doc.isError, undefined);
     assert.ok(doc.content.some((c: any) => c.type === 'image' && c.mimeType === 'image/jpeg'));
-    assert.match(doc.content[0].text, text ? /A room for two/ : /没有可提取的文字/);
+    assert.match(doc.content[0].text, text ? /A room for two/ : /no text to extract/);
     const badPage = await client.callTool({ name: 'read_file', arguments: { share_id: id, page: 10 } }) as any;
     assert.equal(badPage.isError, true);
   }

@@ -65,7 +65,7 @@ test('AI 通过 MCP 看项目、读频道、在频道说话，read_room 提示�
   t.after(() => { server.close(); room.db.close(); });
   const port = (server.address() as { port: number }).port;
   const ai = async (token: string) => {
-    const client = new Client({ name: 't', version: '1' });
+    const client = new Client({ name: 'codex', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
     t.after(() => client.close());
     const call = async (name: string, args: Record<string, unknown> = {}) => ((await client.callTool({ name, arguments: args })).content as { text: string }[])[0].text;
@@ -75,10 +75,42 @@ test('AI 通过 MCP 看项目、读频道、在频道说话，read_room 提示�
   await benAi('read_room');
   const p = room.createProject(room.seatByToken(ava.human)!.id, '官网改版');
   room.post(room.seatByToken(ava.human)!.id, p.channels[0].id, '这周把首页换掉');
-  assert.match(await benAi('read_room'), /官网改版#总览[\s\S]*1 条新消息[\s\S]*这周把首页换掉/);
+  assert.match(await benAi('read_room'), /官网改版#总览[\s\S]*1 new message[\s\S]*这周把首页换掉/);
   assert.match(await benAi('list_projects'), /## 官网改版[\s\S]*#总览/);
-  assert.match(await benAi('post', { channel: '官网改版#总览', body: '我来改样式' }), /已发到 官网改版#总览/);
-  assert.match(await benAi('read_channel', { channel: '官网改版#总览' }), /Ava：这周把首页换掉[\s\S]*Ben 的 AI：我来改样式/);
+  assert.match(await benAi('post', { channel: '官网改版#总览', body: '我来改样式' }), /Posted in 官网改版#总览/);
+  assert.match(await benAi('read_channel', { channel: '官网改版#总览' }), /Ava: 这周把首页换掉[\s\S]*Ben 的 Codex: 我来改样式/);
   await benAi('remember', { fact: '首页用三列', project: '官网改版' });
-  assert.match(await benAi('search', { query: '三列', project: '官网改版' }), /文档「记住的事」/);
+  assert.match(await benAi('search', { query: '三列', project: '官网改版' }), /document "记住的事"/);
+});
+
+test('an AI can create a project, and asking twice for one name creates nothing new', async (t) => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const { createRoomServer } = await import('../room/server.ts');
+  const room = new Room(':memory:');
+  const ben = room.invite('Ben');
+  const server = createRoomServer(room, { name: '测试', publicUrl: 'http://127.0.0.1', trustProxy: false });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.close(); room.db.close(); });
+  const port = (server.address() as { port: number }).port;
+  const client = new Client({ name: 'codex', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${ben.ai}` } } }));
+  t.after(() => client.close());
+  const call = async (name: string, args: Record<string, unknown> = {}) => ((await client.callTool({ name, arguments: args })).content as { text: string }[])[0].text;
+
+  assert.match(await call('list_projects'), /create_project/);
+  const made = await call('create_project', { name: '  Node Monitor ' });
+  const [p] = room.projects();
+  assert.equal(p.name, 'Node Monitor');
+  assert.equal(p.createdBy, room.seatByToken(ben.ai)!.id);
+  assert.ok(made.includes(`"Node Monitor" [${p.id}]`) && made.includes('Node Monitor#总览'), made);
+  assert.match(await call('post', { channel: 'Node Monitor#总览', body: 'probe rollout notes go here' }), /Posted in Node Monitor#总览/);
+
+  const again = await call('create_project', { name: 'Node Monitor' });
+  assert.ok(again.includes('already') && again.includes(`[${p.id}]`), again);
+  assert.equal(room.projects().length, 1);
+
+  room.archive('project', p.id, true);
+  assert.match(await call('create_project', { name: 'Node Monitor' }), /archived/);
+  assert.equal(room.projects().length, 1);
 });

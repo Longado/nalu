@@ -80,7 +80,7 @@ const ownerIndex = (owner) => Math.max(0, d().people.indexOf(owner));
 const tone = (owner) => TONES[ownerIndex(owner) % TONES.length];
 // 一个人可以连好几个 AI；对外按人算，用最近来过的那个代表他的 AI。
 const aisOf = (owner, seats = d().seats) => seats.filter(s => s.kind === 'ai' && s.owner === owner).sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
-const aiTitle = s => s?.label || 'AI';
+const aiTitle = s => s?.aiName || s?.label || 'AI';
 // A second AI reads the result and says whether it holds up; the person decides what to do with that.
 const reviewerName = r => aiTitle(seatById(r.review?.aiSeatId));
 const reviewAskedMe = r => r.status === 'done' && r.review && !r.review.acceptedAt && r.review.owner === d().me.owner;
@@ -94,7 +94,7 @@ const ownerName = owner => {
   return person?.displayName || person?.owner || owner;
 };
 // The server names an unlabelled AI “阿遥的 AI”; build the name here so it follows the page language.
-const seatName = (s) => s?.kind === 'ai' ? (s.label ? t('{owner}的 {ai}', { owner: ownerName(s.owner), ai: s.label }) : t('{owner}的 AI', { owner: ownerName(s.owner) })) : s?.name ?? '?';
+const seatName = (s) => s?.kind === 'ai' ? (aiTitle(s) !== 'AI' ? t('{owner}的 {ai}', { owner: ownerName(s.owner), ai: aiTitle(s) }) : t('{owner}的 AI', { owner: ownerName(s.owner) })) : s?.name ?? '?';
 const byline = (seatId) => { const s = seatById(seatId); return `<i class="tone ${tone(s?.owner)}"></i>${esc(seatName(s))}`; };
 const others = () => d().people.filter((p) => p !== d().me.owner);
 
@@ -320,7 +320,7 @@ const peopleFirstMe = () => [d().me.owner, ...d().people.filter(p => p !== d().m
 const shownAis = owner => aisOf(owner).filter(s => s.lastSeen);
 const aiStatus = s => s.doing && s.doingAt && Date.now() - Date.parse(s.doingAt) < DOING_FRESH ? esc(s.doing) : t('最近来过 {time}', { time: time(s.lastSeen) });
 function aiListHtml() {
-  return `<div class="ai-tree">${peopleFirstMe().map(owner => `<section class="ai-tree-person"><header>${avatarHtml(owner)}<strong>${esc(ownerName(owner))}</strong>${owner === d().me.owner ? `<small>${t('你')}</small>` : ''}</header>${shownAis(owner).length ? `<ul>${shownAis(owner).map(s => `<li class="im-ai-person">${avatarHtml(owner, s)}<span><strong>${esc(aiTitle(s))}</strong><small>${aiStatus(s)}</small></span>${owner === d().me.owner ? `<button class="btn sm danger" type="button" data-ai-disconnect="${esc(s.id)}" aria-label="${t('断开 {ai}', { ai: esc(aiTitle(s)) })}">${t('断开')}</button>` : ''}</li>`).join('')}</ul>` : `<p class="ai-tree-none">${t('还没接 AI')}</p>`}</section>`).join('')}</div>`;
+  return `<div class="ai-tree">${peopleFirstMe().map(owner => `<section class="ai-tree-person"><header>${avatarHtml(owner)}<strong>${esc(ownerName(owner))}</strong>${owner === d().me.owner ? `<small>${t('你')}</small>` : ''}</header>${shownAis(owner).length ? `<ul>${shownAis(owner).map(s => `<li class="im-ai-person">${avatarHtml(owner, s)}<span><strong>${esc(aiTitle(s))}</strong><small>${s.verifiedAt ? `${t('已核实')} · ` : ''}${aiStatus(s)}</small></span>${owner === d().me.owner ? `<button class="btn sm" type="button" data-ai-verify="${esc(s.id)}" data-verified="${s.verifiedAt ? '1' : ''}" title="${s.verifiedAt ? t('取消核实后，它记下的“你说过的话”要你一条条确认') : t('核实一次：它记下的“你说过的话”（之前的和以后的）都算你确认过')}">${s.verifiedAt ? t('取消核实') : t('核实')}</button><button class="btn sm" type="button" data-ai-rename="${esc(s.id)}" data-ai-name="${esc(s.aiName ?? '')}" aria-label="${t('给 {ai} 改名', { ai: esc(aiTitle(s)) })}">${t('改名')}</button><button class="btn sm danger" type="button" data-ai-disconnect="${esc(s.id)}" aria-label="${t('断开 {ai}', { ai: esc(aiTitle(s)) })}">${t('断开')}</button>` : ''}</li>`).join('')}</ul>` : `<p class="ai-tree-none">${t('还没接 AI')}</p>`}</section>`).join('')}</div>`;
 }
 
 const connectLabel = () => everConnected() ? t('再接一个 AI') : t('接入 AI');
@@ -1036,7 +1036,9 @@ function projectsListHtml() {
   const active = projects.filter(p => !p.archivedAt), archived = projects.filter(p => p.archivedAt);
   const channelRow = c => `<li><button type="button" class="row im-channel${state.channel === c.id ? ' on' : ''}" data-channel="${esc(c.id)}"><span class="row-t${c.lastAt && c.lastAt > channelSeen(c.id) && state.channel !== c.id ? ' unread' : ''}">${esc(c.name)}</span></button></li>`;
   // Each project is a group: its name, a "+" for a new channel and a ⋯ for project things (archive, and delete for whoever made it).
-  const menu = p => `<details class="chat-more im-project-more"><summary class="btn icon-button sm" aria-label="${t('项目「{name}」的更多操作', { name: esc(p.name) })}" title="${t('更多')}">⋯</summary><div class="chat-more-menu"><button type="button" data-archive-project="${esc(p.id)}">${t('归档项目')}</button>${p.createdBy === d().me.id ? `<button type="button" class="danger" data-delete-project="${esc(p.id)}">${t('删除项目')}</button>` : ''}</div></details>`;
+  // 我建的，或者我的 AI 建的（create_project）：删除只给这个人看。
+  const madeByMe = p => { const maker = seatById(p.createdBy); return p.createdBy === d().me.id || (maker?.kind === 'ai' && maker.owner === d().me.owner); };
+  const menu = p => `<details class="chat-more im-project-more"><summary class="btn icon-button sm" aria-label="${t('项目「{name}」的更多操作', { name: esc(p.name) })}" title="${t('更多')}">⋯</summary><div class="chat-more-menu"><button type="button" data-archive-project="${esc(p.id)}">${t('归档项目')}</button>${madeByMe(p) ? `<button type="button" class="danger" data-delete-project="${esc(p.id)}">${t('删除项目')}</button>` : ''}</div></details>`;
   const project = p => `<section class="im-project" data-project="${esc(p.id)}"><header><h3>${esc(p.name)}</h3><button class="btn icon-button sm" type="button" data-new-channel="${esc(p.id)}" aria-label="${t('在「{name}」里开频道', { name: esc(p.name) })}" title="${t('新频道')}">${icon('plus')}</button>${menu(p)}</header><ol class="feed">${p.channels.filter(c => !c.archivedAt).map(channelRow).join('')}</ol>${state.newChannelFor === p.id ? `<form class="im-inline-form" data-form="new-channel" data-project="${esc(p.id)}"><input name="name" maxlength="30" required placeholder="${t('频道名，比如 前端')}" aria-label="${t('频道名')}" autocomplete="off"><button type="submit" hidden>${t('开频道')}</button><p class="err" role="alert" hidden></p></form>` : ''}</section>`;
   return `${active.map(project).join('')}${state.newProject ? `<form class="im-inline-form" data-form="new-project"><input name="name" maxlength="40" required placeholder="${t('项目名，比如 官网改版')}" aria-label="${t('项目名')}" autocomplete="off"><button type="submit" hidden>${t('新建')}</button><p class="err" role="alert" hidden></p></form>` : `<button class="btn sm im-new-project" type="button" data-new-project>${icon('plus')}${t('新项目')}</button>`}${archived.length ? `<details class="im-archived"><summary>${t('已归档（{n}）', { n: archived.length })}</summary>${archived.map(p => `<p><span>${esc(p.name)}</span><button class="btn sm" type="button" data-unarchive-project="${esc(p.id)}">${t('恢复')}</button>${p.createdBy === d().me.id ? `<button class="btn sm danger" type="button" data-delete-project="${esc(p.id)}">${t('删除')}</button>` : ''}</p>`).join('')}</details>` : ''}<header class="im-list-h"><h3>${t('私聊')}</h3></header>`;
 }
@@ -1071,7 +1073,7 @@ function channelPane() {
   </aside>`;
 }
 
-// 删除项目：只有建项目的人看得到；要先打出项目名。
+// 删除项目：只有建项目的人（或者他的 AI 建的）看得到；要先打出项目名。
 function confirmDeleteProject(id) {
   const p = projectOf(id);
   if (!p || document.querySelector('.delete-project-dialog')) return;
@@ -1389,7 +1391,7 @@ function showLogin(mode = 'login') {
     return;
   }
   const recover = mode === 'recover';
-  app.innerHTML = `<div class="welcome auth-page">${authBrand()}<form class="compose" data-form="${recover ? 'recover' : 'login'}"><h2>${recover ? t('重设密码') : t('回到房间')}</h2>${recover ? '' : state.googleLink ? googleLinkHtml(state.googleLink) : googleNoticeHtml()}<label>${t('登录名')}<input name="name" maxlength="20" required autocomplete="username" autofocus></label>${recover ? `<label>${t('恢复码')}<input name="recoveryCode" required maxlength="100" autocomplete="off" spellcheck="false" placeholder="${t('设置密码时拿到的恢复码')}"></label>${newPasswordFields(t('新密码'))}` : `<label>${t('密码')}<input name="password" type="password" maxlength="128" required autocomplete="current-password"></label>`}<p class="err" role="alert" hidden></p><button class="btn pri" type="submit">${recover ? t('重设密码') : t('登录')}</button>${!recover && state.googleAuth ? googleButton('/auth/google/start?intent=login') : ''}${recover ? authLinks(`<button class="btn" type="button" data-auth-mode="login">${t('返回登录')}</button>`) : authLinks(`<button class="btn" type="button" data-auth-mode="recover">${t('忘记密码')}</button>`, `<button class="btn" type="button" data-auth-mode="code">${t('用邀请码加入')}</button>`)}${authFoot()}</form></div>`;
+  app.innerHTML = `<div class="welcome auth-page">${authBrand()}<form class="compose" data-form="${recover ? 'recover' : 'login'}"><h2>${recover ? t('重设密码') : t('回到房间')}</h2>${recover ? '' : state.googleLink ? googleLinkHtml(state.googleLink) : googleNoticeHtml()}<label>${t('登录名')}<input name="name" maxlength="20" required autocomplete="username" autofocus></label>${recover ? `<label>${t('恢复码')}<input name="recoveryCode" required maxlength="100" autocomplete="off" spellcheck="false" placeholder="${t('设置密码时拿到的恢复码')}"></label>${newPasswordFields(t('新密码'))}` : `<label>${t('密码')}<input name="password" type="password" maxlength="128" required autocomplete="current-password"></label><p class="muted auth-room-hint">${t('每个房间的账号是分开的：别的 Nalu 房间的名字和密码在这里登不进。第一次来这个房间，用邀请链接或邀请码加入。')}</p>`}<p class="err" role="alert" hidden></p><button class="btn pri" type="submit">${recover ? t('重设密码') : t('登录')}</button>${!recover && state.googleAuth ? googleButton('/auth/google/start?intent=login') : ''}${recover ? authLinks(`<button class="btn" type="button" data-auth-mode="login">${t('返回登录')}</button>`) : authLinks(`<button class="btn" type="button" data-auth-mode="recover">${t('忘记密码')}</button>`, `<button class="btn" type="button" data-auth-mode="code">${t('用邀请码加入')}</button>`)}${authFoot()}</form></div>`;
 }
 
 const avatarPickerHtml = () => (d().avatarChoices ?? Object.keys(AVATAR_NAMES)).map(name => `<button type="button" data-pick-avatar="${name}" aria-pressed="${avatarOf(d().me.owner) === name}" title="${t(AVATAR_NAMES[name] ?? name)}"><img src="/avatars/${name}.svg" alt="${t(AVATAR_NAMES[name] ?? name)}"></button>`).join('');
@@ -1416,14 +1418,15 @@ function showAccount(notice = '') {
   app.append(dialog); dialog.showModal();
 }
 
-// The paragraph follows the page language, and has a second form that asks the AI to pair from a code repo.
-const sayKey = () => `say${state.connectRepo ? 'Repo' : ''}${lang === 'en' ? 'En' : ''}`;
+// The paragraph follows the page language, and says whether to pair from a code repo and whether to install the background program.
+const sayKey = () => `say${state.connectRepo ? 'Repo' : ''}${state.connectWatch ? 'Watch' : ''}${lang === 'en' ? 'En' : ''}`;
 // Connecting an AI looks the same everywhere: the first-run card. One sentence, the paragraph to copy, a wait line, commands folded away.
 function connectCardHtml(c, { again = everConnected(), wait = 'data-aiwait', done = '' } = {}) {
   return `<section class="first-run-card connect-card"><h2>${again ? t('再接一个 AI') : t('接入 AI')}</h2>
     <p>${t('把这段话发给你电脑上的 AI（Claude Code、Codex 都行），它会自己接进来。')}</p>
     ${c ? `<pre class="cmd">${esc(c[sayKey()] ?? c.say)}</pre><div class="acts"><button class="btn pri" type="button" data-copy="say">${t('复制这段话')}</button></div>
     <label class="connect-repo"><input type="checkbox" data-connect-repo ${state.connectRepo ? 'checked' : ''}> ${t('我在一个代码仓库里和它一起干活，让它在那里也能读写大家的约定')}</label>
+    <label class="connect-repo"><input type="checkbox" data-connect-watch ${state.connectWatch ? 'checked' : ''}> ${t('让它在这台电脑上装个后台小程序，我在网页上交给它的事会自动叫醒它')}</label>
     ${state.connectRepo && c.pointer ? `<p class="muted">${t('它接好以后，把下面几行加进那个仓库的 CLAUDE.md（或 AGENTS.md）。以后在那里开工的 AI 会先读约定。')}</p><pre class="cmd">${esc(c.pointer)}</pre>` : ''}
     <p class="ai-wait" role="status" ${wait}>${t('等你的 AI 接上…')}</p>
     <details class="manual-connect"><summary>${t('自己在终端运行命令')}</summary><p class="muted">${t('命令里有你的钥匙，别发给别人。')}</p><p class="muted">${t('Claude Code：')}</p><pre class="cmd">${esc(c.claude)}</pre><p class="muted">${t('Codex：')}</p><pre class="cmd">${esc(c.codex)}</pre>${c.watch ? `<p class="muted">${t('有事自动去做（可选）：')}</p><pre class="cmd">${esc(c.watch)}</pre>` : ''}</details>`
@@ -2206,6 +2209,18 @@ document.addEventListener('click', async (e) => {
     return render();
   }
   if (el('[data-connect]')) { if (!aiVisible()) changeSection('ai'); if (!state.connect) await startConnect(); app.querySelector('[data-ai-connect-content]')?.scrollIntoView({block:'nearest'}); return; }
+  const verify = el('[data-ai-verify]');
+  if (verify) {
+    try { await post(`/api/ai-connections/${encodeURIComponent(verify.dataset.aiVerify)}/verify`, { verified: !verify.dataset.verified }); } catch (x) { window.alert(x.message); }
+    await load(); return;
+  }
+  const rename = el('[data-ai-rename]');
+  if (rename) {
+    const name = window.prompt(t('给这个 AI 起个名字，比如它在哪台电脑上（最多 24 个字，留空就用它的类型）'), rename.dataset.aiName ?? '');
+    if (name === null) return;
+    try { await post(`/api/ai-connections/${encodeURIComponent(rename.dataset.aiRename)}/name`, { name }); } catch (x) { window.alert(x.message); }
+    await load(); return;
+  }
   const off = el('[data-ai-disconnect]');
   if (off) {
     // Two steps, so a stray click doesn't drop an AI.
@@ -2244,7 +2259,7 @@ app.addEventListener('input', e => {
   form.querySelector('[type=submit]').disabled = !e.target.value.trim() || !!form.dataset.sending;
 });
 app.addEventListener('change', e => {
-  if (e.target.matches?.('[data-connect-repo]')) { state.connectRepo = e.target.checked; if (showingFirstRun()) renderFirstRun(); else updateAIView(); return; }
+  if (e.target.matches?.('[data-connect-repo], [data-connect-watch]')) { state[e.target.matches('[data-connect-repo]') ? 'connectRepo' : 'connectWatch'] = e.target.checked; if (showingFirstRun()) renderFirstRun(); else updateAIView(); return; }
   if (!e.target.matches('[data-files]')) return;
   const files = Array.from(e.target.files);
   e.target.value = '';

@@ -92,7 +92,7 @@ test('MCP普通委托上下文不要求PDF，纯文本结果可以没有外部�
   const request = ((await created.json()) as any).request, ai = await agent(a.ai);
   const context = await ai('read_request_context', { request_id: request.id });
   assert.equal(context.structuredContent.request.inputShareId, null);
-  assert.match(context.content[0].text, /本次无附件/);
+  assert.match(context.content[0].text, /No attachment this time/);
   assert.doesNotMatch(context.content[0].text, /share_id=null|share_id=undefined/);
   const claimId = randomUUID();
   await ai('claim_request', { request_id: request.id, expected_attempt: 1, claim_id: claimId, client_label: '本地MCP客户端' });
@@ -141,7 +141,7 @@ test('MCP真实传输能接续补充并完成，其他AI与旧attempt不能回�
   assert.equal((await wrong('get_request', { request_id: request.id })).isError, true);
   const context = await ai('read_request_context', { request_id: request.id });
   assert.equal(context.structuredContent.request.inputShareId, pdf.id);
-  assert.match(context.content[0].text, /资料/);
+  assert.match(context.content[0].text, /information only/);
   const claim = randomUUID();
   const common = { request_id: request.id, attempt: 1, claim_id: claim };
   await ai('claim_request', { request_id: request.id, expected_attempt: 1, claim_id: claim, client_label: 'MCP测试' });
@@ -151,8 +151,8 @@ test('MCP真实传输能接续补充并完成，其他AI与旧attempt不能回�
   const answered = await call(a.human, `/api/v1/requests/${request.id}/input`, { expectedAttempt: 1, operationId: randomUUID(), answer: '简版' });
   assert.equal(((await answered.json()) as any).request.status, 'needs_input');
   const updatedContext = await ai('read_request_context', { request_id: request.id });
-  assert.match(updatedContext.content[0].text, /状态=needs_input/);
-  assert.match(updatedContext.content[0].text, /主人对本次问题的补充回答：简版/);
+  assert.match(updatedContext.content[0].text, /status=needs_input/);
+  assert.match(updatedContext.content[0].text, /The owner's answer to the question: 简版/);
   await ai('resume_request', { ...common, operation_id: randomUUID() });
   const result = await ai('complete_request', { ...common, title: '简版笔记', body: '阅读结果。', summary: '简版已返回。', sources: [{ share_id: pdf.id, pages: [1] }] });
   assert.equal(result.isError, undefined);
