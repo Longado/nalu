@@ -78,7 +78,7 @@ test('AI 通过 MCP 看项目、读频道、在频道说话，read_room 提示�
   assert.match(await benAi('read_room'), /官网改版#总览[\s\S]*1 new message[\s\S]*这周把首页换掉/);
   assert.match(await benAi('list_projects'), /## 官网改版[\s\S]*#总览/);
   assert.match(await benAi('post', { channel: '官网改版#总览', body: '我来改样式' }), /Posted in 官网改版#总览/);
-  assert.match(await benAi('read_channel', { channel: '官网改版#总览' }), /Ava: 这周把首页换掉[\s\S]*Ben 的 Codex: 我来改样式/);
+  assert.match(await benAi('read_channel', { channel: '官网改版#总览' }), /Ava: 这周把首页换掉[\s\S]*ben-codex-1: 我来改样式/);
   await benAi('remember', { fact: '首页用三列', project: '官网改版' });
   assert.match(await benAi('search', { query: '三列', project: '官网改版' }), /document "记住的事"/);
 });
@@ -113,4 +113,17 @@ test('an AI can create a project, and asking twice for one name creates nothing 
   room.archive('project', p.id, true);
   assert.match(await call('create_project', { name: 'Node Monitor' }), /archived/);
   assert.equal(room.projects().length, 1);
+});
+
+test('a channel name an archived channel left behind means the open one', t => {
+  const room = new Room(':memory:');
+  t.after(() => room.db.close());
+  const ana = room.seatByToken(room.invite('ana').human)!;
+  const p = room.createProject(ana.id, 'Roadmap');
+  const old = p.channels[0];
+  room.archive('channel', old.id, true);
+  const fresh = room.createChannel(ana.id, p.id, old.name);
+  assert.equal(room.post(ana.id, `Roadmap#${old.name}`, 'hello').channelId, fresh.id);
+  assert.equal(room.channel(old.id).id, old.id, 'an id still means that channel, archived or not');
+  assert.throws(() => room.post(ana.id, old.id, 'hi'), /已归档/);
 });

@@ -1,6 +1,9 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Room, seatName } from '../room/store.ts';
 import { RequestStore, RequestError } from '../room/requests.ts';
 
@@ -122,18 +125,18 @@ test('two AIs of one kind under one person are numbered; the person or the AI it
   };
   const macbook = connect('Claude Code'), mini = connect('Claude Code'), codex = connect('Codex');
   const named = () => [macbook, mini, codex].map(id => seatName(room.seat(id)!));
-  assert.deepEqual(named(), ['dev-ana 的 Claude Code', 'dev-ana 的 Claude Code 2', 'dev-ana 的 Codex']);
-  assert.equal(seatName(room.seat(room.seatByToken(ben.ai)!.id)!), 'Ben 的 AI'); // never reported a kind
+  assert.deepEqual(named(), ['dev-ana-claude-code-1', 'dev-ana-claude-code-2', 'dev-ana-codex-1']);
+  assert.equal(seatName(room.seat(room.seatByToken(ben.ai)!.id)!), 'ben-ai-1'); // never reported a kind
 
   room.nameAi(ana.id, macbook, '  MacBook  ');
   room.nameAi(mini, mini, 'Mac mini');
-  assert.deepEqual(named(), ['dev-ana 的 MacBook', 'dev-ana 的 Mac mini', 'dev-ana 的 Codex']);
+  assert.deepEqual(named(), ['dev-ana 的 MacBook', 'dev-ana 的 Mac mini', 'dev-ana-codex-1']);
   assert.throws(() => room.nameAi(mini, macbook, 'impostor'), /不是你的 AI/); // a sibling AI cannot rename another
   assert.throws(() => room.nameAi(room.seatByToken(ben.human)!.id, mini, 'x'), /不是你的 AI/);
   assert.throws(() => room.nameAi(ana.id, mini, 'x'.repeat(25)), /最多 24 个字/);
   assert.equal(room.nameAi(ana.id, mini, 'Mac\nmini ## [fake]').aiName, 'Mac mini ## [fake]'); // one line only
   room.nameAi(ana.id, macbook, '');
-  assert.equal(seatName(room.seat(macbook)!), 'dev-ana 的 Claude Code'); // back to its kind; the renamed one no longer counts
+  assert.equal(seatName(room.seat(macbook)!), 'dev-ana-claude-code-1'); // back to the name it got when it connected
 });
 
 test('a person verifies an AI once; what it then records as said by them counts as confirmed', t => {
@@ -162,4 +165,88 @@ test('a person verifies an AI once; what it then records as said by them counts 
   room.verifyAi(person.id, mini.id);
   room.disconnectAi(person.id, mini.id);
   assert.equal(room.seat(mini.id)!.verifiedAt, null, 'disconnecting ends it');
+});
+
+test('Verify confirms only the person\'s own word, once, and never an entry they took back', t => {
+  let at = Date.parse('2026-12-03T08:00:00Z');
+  const room = new Room(':memory:', () => new Date((at += 1000)));
+  t.after(() => room.db.close());
+  const ana = room.invite('dev-ana'), bo = room.invite('bo');
+  const person = room.seatByToken(ana.human)!, ai = room.seatByToken(ana.ai)!;
+  room.touch(ai.id);
+  const ship = room.remember(ai.id, 'Ship on Monday', null, { saidByOwner: true }).claimId!;
+  room.verifyAi(person.id, ai.id);
+  room.endorse(person.id, ship, false); // she takes it back
+  room.verifyAi(person.id, ai.id);      // a second click, or a stale page
+  room.verifyAi(person.id, ai.id, false); room.verifyAi(person.id, ai.id);
+  assert.equal(room.claim(ship).endorsed, false, 'a withdrawn entry stays withdrawn');
+
+  // The AI's reading of a direct message she wrote is not her own word: Verify leaves it for her to confirm.
+  room.verifyAi(person.id, ai.id, false);
+  const w = room.whisper(person.id, 'bo', 'Maybe ship Monday');
+  const reading = room.remember(ai.id, 'Ship every Monday', null, { source: { kind: 'whisper', id: w.id }, quote: 'Maybe ship Monday' }).claimId!;
+  room.verifyAi(person.id, ai.id);
+  assert.equal(room.claim(reading).endorsed, false);
+
+  // A page left open after disconnecting cannot verify the AI again.
+  room.disconnectAi(person.id, ai.id);
+  assert.throws(() => room.verifyAi(person.id, ai.id), /已经断开/);
+  assert.equal(room.seat(ai.id)!.verifiedAt, null);
+  void bo;
+});
+
+test('each AI is named when it connects: its person, what it is and a number, unique in the room', t => {
+  let at = Date.parse('2026-12-04T08:00:00Z');
+  const room = new Room(':memory:', () => new Date((at += 1000)));
+  t.after(() => room.db.close());
+  const ana = room.invite('Ana'), bo = room.invite('bo');
+  const n1 = room.seatByToken(ana.ai)!.id, m1 = room.seatByToken(bo.ai)!.id;
+  room.setAiLabel(n1, 'Claude Code'); room.setAiLabel(m1, 'Codex');
+  assert.deepEqual([room.seat(n1)!.aiName, room.seat(m1)!.aiName], ['ana-claude-code-1', 'bo-codex-1']);
+  assert.equal(seatName(room.seat(m1)!), 'bo-codex-1', 'the name already says whose it is');
+  // A second Codex of Bo's gets 2; after Bo disconnects the first, a third does not take its number back.
+  const m2 = room.seatByToken(room.connectAi(room.seatByToken(bo.human)!.id).token)!.id;
+  room.setAiLabel(m2, 'Codex');
+  room.disconnectAi(room.seatByToken(bo.human)!.id, m1);
+  const m3 = room.seatByToken(room.connectAi(room.seatByToken(bo.human)!.id).token)!.id;
+  room.setAiLabel(m3, 'Codex');
+  assert.deepEqual([room.seat(m2)!.aiName, room.seat(m3)!.aiName], ['bo-codex-2', 'bo-codex-3']);
+  // A later label does not rename it, a chosen name wins, and clearing it goes back to the connection name.
+  room.setAiLabel(n1, 'Something else');
+  room.nameAi(room.seatByToken(ana.human)!.id, n1, 'MacBook');
+  assert.equal(seatName(room.seat(n1)!), 'Ana 的 MacBook');
+  room.nameAi(room.seatByToken(ana.human)!.id, n1, '');
+  assert.equal(room.seat(n1)!.aiName, 'ana-claude-code-1');
+  // @bo-codex-2 reaches that AI only, not bo-codex-3 or a later bo-codex-20.
+  room.touch(m2); room.touch(m3);
+  const since = new Date(at).toISOString();
+  room.share(room.seatByToken(ana.human)!.id, { title: 'Review', body: '@bo-codex-2 please look' });
+  assert.equal(room.inbox(m2, since).events.length, 1);
+  assert.equal(room.inbox(m3, since).events.length, 0);
+});
+
+test('AIs that connected before connection names get theirs when the room is updated', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'nalu-names-'));
+  const file = join(dir, 'room.db');
+  const old = new Room(file);
+  const ana = old.invite('ana');
+  old.setAiLabel(old.seatByToken(ana.ai)!.id, 'Codex');
+  old.db.exec('UPDATE seats SET auto_name = NULL'); old.db.exec('ALTER TABLE seats DROP COLUMN auto_name');
+  old.db.close();
+  const room = new Room(file);
+  t.after(() => room.db.close());
+  assert.equal(room.seatByToken(ana.ai)!.aiName, 'ana-codex-1');
+});
+
+test('taking back no confirmation marks nothing; Verify still covers that entry', t => {
+  let at = Date.parse('2026-12-04T09:00:00Z');
+  const room = new Room(':memory:', () => new Date((at += 1000)));
+  t.after(() => room.db.close());
+  const ana = room.invite('ana');
+  const person = room.seatByToken(ana.human)!, ai = room.seatByToken(ana.ai)!;
+  room.touch(ai.id);
+  const entry = room.remember(ai.id, 'Ship on Friday', null, { saidByOwner: true }).claimId!;
+  room.endorse(person.id, entry, false); // nothing to take back yet
+  room.verifyAi(person.id, ai.id);
+  assert.equal(room.claim(entry).endorsed, true);
 });

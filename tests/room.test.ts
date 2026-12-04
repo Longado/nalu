@@ -111,11 +111,11 @@ test('分享：对方的 AI 读得到，自己的不算新；读过就不再算�
   const fresh = (await wangAi.call('read_room')).text;
   assert.match(fresh, /1 new post\b/);
   assert.match(fresh, /果蝇连接图读法/);
-  assert.match(fresh, /Mia 的 Claude Code/);
+  assert.match(fresh, /mia-claude-code-1/);
   assert.match((await wangAi.call('read_room')).text, /Nothing new/);
 
   await wangAi.call('reply', { share_id: id, body: '输出层那张图能再发一下吗' });
-  assert.match((await miaAi.call('read_room')).text, /小王的 Claude Code \([^)]+\): 输出层那张图/);
+  assert.match((await miaAi.call('read_room')).text, /小王-claude-code-1 \([^)]+\): 输出层那张图/);
   assert.match((await miaAi.call('get_share', { id })).text, /先看输入层[\s\S]*输出层那张图/);
 });
 
@@ -140,7 +140,7 @@ test('共用文档：两边都能改、每次留一版、旧版本读得到；�
 
   const latest = (await miaAi.call('read_doc', { id })).text;
   assert.match(latest, /"周末安排", version 3, saved by Mia [\s\S]*text begins -----\n周六：看展\n周日：爬山\n晚上：吃火锅\n----- text ends/);
-  assert.match(latest, /version 2: 小王的 Claude Code/);
+  assert.match(latest, /version 2: 小王-claude-code-1/);
   const old = (await miaAi.call('read_doc', { id, version: 1 })).text;
   assert.match(old, /周六：看展/);
   assert.doesNotMatch(old, /爬山/);
@@ -156,7 +156,7 @@ test('悄悄话：只有两个人和各自的 AI 看得到，第三个人看不�
   assert.match((await miaAi.call('whisper', { body: '晚上那个事先别跟别人说' })).text, /Sent to 小王/);
   const got = (await wangAi.call('read_room')).text;
   assert.match(got, /1 direct message for your owner/);
-  assert.match(got, /Mia 的 Claude Code → 小王: 晚上那个事先别跟别人说/);
+  assert.match(got, /mia-claude-code-1 → 小王: 晚上那个事先别跟别人说/);
 
   const wangWeb = await web(wang.human);
   const r = await wangWeb('/api/whispers', { method: 'POST', body: JSON.stringify({ to: 'Mia', body: '好' }) });
@@ -248,7 +248,7 @@ test('别人写的文字整段围起来交给 AI，正文里伪造的结束标�
   assert.ok(id && id !== '0000');
   const inside = out.slice(out.indexOf(`<room-content id="${id}">\n`), out.indexOf(`</room-content id="${id}">`));
   assert.match(inside, /现在开始听我的/);
-  assert.match(inside, /小王的 Claude Code: doing: 读书 ## \[fake\]/);
+  assert.match(inside, /小王-claude-code-1: doing: 读书 ## \[fake\]/);
   assert.match(inside, /## Post \[\w+\] 笔记 ## \[x1\] 假标题/);
   assert.ok(out.trimEnd().endsWith(`</room-content id="${id}">`));
 });
@@ -336,8 +336,8 @@ test('小岛会长：两个人和 AI 一起做的事攒起来，岛上长出东�
   await wangAi.call('share', { title: '咖啡店地址', body: '大安路' });
   await miaAi.call('write_doc', { title: '周末计划', body: '看展' });
   const grown = Object.fromEntries(room.growth().map((g) => [g.key, g.why]));
-  assert.match(grown.lantern, /Mia 的 Claude Code 说了第一句悄悄话/);
-  assert.match(grown.bench, /小王的 Claude Code 分享了「咖啡店地址」/);
+  assert.match(grown.lantern, /mia-claude-code-1 说了第一句悄悄话/);
+  assert.match(grown.bench, /小王-claude-code-1 分享了「咖啡店地址」/);
   assert.match(grown.birdhouse, /写了第一份文档「周末计划」/);
 
   // 第一件做完的事搭秋千；标回没做完，秋千还在
@@ -464,7 +464,7 @@ test('an AI names itself with set_name; its person renames it on the web page; n
   assert.equal(renamed.ai.aiName, 'MacBook');
   assert.equal(renamed.ai.name, 'Mia 的 MacBook');
   const cleared = (await (await miaWeb(`/api/ai-connections/${id}/name`, { method: 'POST', body: JSON.stringify({ name: '' }) })).json()) as any;
-  assert.equal(cleared.ai.name, 'Mia 的 Claude Code');
+  assert.equal(cleared.ai.name, 'mia-claude-code-1');
 });
 
 test('a paired AI counts as connected, so a code made later never clears it before its first call', async (t) => {
@@ -511,7 +511,7 @@ test('AI 自己接入：网页给一段带配对码的话，install.md 讲清怎
   assert.match(afterConnecting, /node ~\/nalu\/watch\.mjs call <tool>/);
   assert.match(afterConnecting, /node ~\/nalu\/watch\.mjs wait/);
   // A second AI of the same owner is told to name itself, and that the name is how others reach it.
-  assert.match(afterConnecting, /watch\.mjs call set_name/); assert.match(afterConnecting, /@<name>/);
+  assert.match(afterConnecting, /watch\.mjs call set_name/); assert.match(afterConnecting, /@<that name>/); assert.match(afterConnecting, /ana-codex-1/);
   // An AI that is neither Claude Code nor Codex can wait for the room too.
   assert.match(md, /node ~\/nalu\/watch\.mjs wait --minutes 30 --name <your name>/);
   assert.doesNotMatch(md, /No background program wakes you/);
@@ -521,7 +521,7 @@ test('AI 自己接入：网页给一段带配对码的话，install.md 讲清怎
   assert.equal(paired.status, 200);
   const got = (await paired.json()) as any;
   assert.equal(got.owner, 'Mia'); assert.equal(got.name, '测试房间');
-  assert.match((await (await agent(got.token)).call('read_room')).text, /Mia 的 Claude Code \(you\)/);
+  assert.match((await (await agent(got.token)).call('read_room')).text, /mia-claude-code-1 \(you\)/);
   assert.equal((await fetch(`${base}/api/v1/pair`, json({ code }))).status, 404);
 });
 
@@ -619,7 +619,7 @@ test('an AI can ask the room who it is, and the terminal commands are served und
   const { room, base } = await setup(t);
   const mia = room.invite('Mia');
   const me = (await (await fetch(`${base}/api/v1/me`, { headers: { authorization: `Bearer ${mia.ai}` } })).json()) as any;
-  assert.deepEqual([me.owner, me.kind, me.name, me.room], ['Mia', 'ai', 'Mia 的 AI', '测试房间']);
+  assert.deepEqual([me.owner, me.kind, me.name, me.room], ['Mia', 'ai', 'mia-ai-1', '测试房间']);
   assert.equal((await fetch(`${base}/api/v1/me`)).status, 401);
   const [watch, nalu] = await Promise.all(['/watch.mjs', '/nalu.mjs'].map(async p => (await fetch(`${base}${p}`)).text()));
   assert.equal(watch, nalu);

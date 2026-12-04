@@ -190,7 +190,7 @@ test('停用身份退出活动名单，既有内容的作者名称仍可查且�
   assert.equal(state.people.includes('朋友'), false);
   const author = state.authors.find((s: any) => s.id === formerAi.id);
   assert.equal(author.kind, 'ai');
-  assert.match(author.name, /朋友.*AI/);
+  assert.match(author.name, /朋友-ai-1/);
   for (const key of ['token', 'tokenHash', 'token_hash', 'password_hash', 'recovery_hash']) assert.equal(author[key], undefined);
   assert.equal(((await (await call(a.human, `/api/docs/${doc.id}`)).json()) as any).doc.seatId, formerAi.id);
 });

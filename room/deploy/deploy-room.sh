@@ -3,6 +3,7 @@
 # room and the other rooms on their code. Usage: bash room/deploy/deploy-room.sh <instance> <zone> <room name, e.g. dev>
 set -euo pipefail
 VM="$1"; ZONE="$2"; NAME="$3"
+[[ "$NAME" =~ ^[a-z0-9-]{1,30}$ ]] || { echo "Room name must be lowercase letters, digits or -" >&2; exit 2; }
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE" "$STAGE.tgz"' EXIT
@@ -18,6 +19,8 @@ node -e '
 cp "$REPO/package-lock.json" "$STAGE/package-lock.json"
 (cd "$STAGE" && npm install --package-lock-only --offline --ignore-scripts --no-audit --no-fund)
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STAGE.tgz" -C "$STAGE" .
-gcloud compute scp --zone "$ZONE" --tunnel-through-iap "$STAGE.tgz" "$VM:/tmp/nalu-room-$NAME.tgz"
-gcloud compute scp --zone "$ZONE" --tunnel-through-iap "$REPO/room/deploy/update-room.sh" "$VM:/tmp/nalu-room-update.sh"
-gcloud compute ssh "$VM" --zone "$ZONE" --tunnel-through-iap --command "sudo bash /tmp/nalu-room-update.sh '$NAME'"
+# Each deploy uploads under its own name, so two people deploying at once never install each other's code.
+ID="$NAME-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+gcloud compute scp --zone "$ZONE" --tunnel-through-iap "$STAGE.tgz" "$VM:/tmp/nalu-room-$ID.tgz"
+gcloud compute scp --zone "$ZONE" --tunnel-through-iap "$REPO/room/deploy/update-room.sh" "$VM:/tmp/nalu-room-update-$ID.sh"
+gcloud compute ssh "$VM" --zone "$ZONE" --tunnel-through-iap --command "sudo bash '/tmp/nalu-room-update-$ID.sh' '$NAME' '/tmp/nalu-room-$ID.tgz'; status=\$?; rm -f '/tmp/nalu-room-update-$ID.sh' '/tmp/nalu-room-$ID.tgz'; exit \$status"
