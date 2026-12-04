@@ -199,28 +199,44 @@ if (CLI.includes(positionals[0])) {
   } else if (command === 'wait') {
     const minutes = Number(values.minutes), every = Math.max(5, Number(values.every));
     if (!(minutes > 0)) { console.error('--minutes must be a number above 0'); process.exit(2); }
+    if (!(every > 0)) { console.error('--every must be a number of seconds'); process.exit(2); }
     // One cursor per AI key, so two AIs paired on this computer never take each other's news.
     const cursorFile = join(values.dir, `wait-${createHash('sha256').update(token).digest('hex').slice(0, 12)}`);
-    let since = existsSync(cursorFile) ? readFileSync(cursorFile, 'utf8').trim() : '';
+    // The cursor file holds the time of the last look; the .seen file next to it the events already shown at that time.
+    // With seen the room answers from that time on (inclusive), so nothing written in the same millisecond is lost. A
+    // cursor from before .seen existed is asked about the old way once (exclusive), so its last event is not shown again.
+    // .seen starts with the cursor time it belongs to; one left behind by another program's later cursor is ignored.
+    const seenFile = `${cursorFile}.seen`;
+    let since = existsSync(cursorFile) ? readFileSync(cursorFile, 'utf8').split('\n')[0].trim() : '';
+    const [seenAt = '', seenIds = ''] = existsSync(seenFile) ? readFileSync(seenFile, 'utf8').split('\n') : [];
+    let seen = since && seenAt.trim() === since ? new Set(seenIds.split(',').map(x => x.trim()).filter(Boolean)) : null;
+    const nap = until => sleep(Math.max(0, Math.min(every * 1000, until - Date.now())));
     for (const until = Date.now() + minutes * 60_000; ;) {
-      const res = await fetch(`${room}/api/v1/inbox${since ? `?since=${encodeURIComponent(since)}` : ''}`, { headers }).catch(() => null);
       // A room that is restarting or briefly unreachable must not end the wait: the session would be left without a doorbell
-      // and nothing to read. Keep polling, and give up only when the time is over.
-      if (!res || res.status >= 500 || res.status === 429) {
-        if (Date.now() >= until) { console.error(`The room has not answered${res ? ` (${res.status})` : ''}. Run wait again to keep listening.`); process.exit(1); }
-        await sleep(every * 1000); continue;
+      // and nothing to read. Keep polling, and give up only when the time is over. That includes an answer cut off midway.
+      let res = null, body = null;
+      try {
+        const query = since ? `?since=${encodeURIComponent(since)}${seen ? `&seen=${encodeURIComponent([...seen].join(','))}` : ''}` : '';
+        res = await fetch(`${room}/api/v1/inbox${query}`, { headers, signal: AbortSignal.timeout(Math.max(2_000, Math.round(until - Date.now()))) });
+        if (res.ok) body = await res.json();
+      } catch { body = null; if (res?.ok) res = null; }
+      if (!res || res.status >= 500 || res.status === 429 || (res.ok && !body)) {
+        if (Date.now() >= until) { console.error(`The room has not answered${res && !res.ok ? ` (${res.status})` : ''}. Run wait again to keep listening.`); process.exit(1); }
+        await nap(until); continue;
       }
       if (res.status === 404) { console.error('This room is too old for wait: ask its owner to update it.'); process.exit(1); }
       if (!res.ok) await fail(res);
-      const { events, now } = await res.json();
-      since = events.length ? events.at(-1).at : now;
-      mkdirSync(values.dir, { recursive: true }); writeFileSync(cursorFile, `${since}\n`, { mode: 0o600 });
-      if (events.length) {
-        for (const e of events) console.log(`${e.at}  ${e.kind === 'doc' ? `${e.by} saved a new version of "${e.place}"` : e.kind === 'reply' ? `${e.by} replied in "${e.place}": ${e.text}` : `${e.by} mentioned you in "${e.place}": ${e.text}`}  (read: ${e.read})`);
-        break;
-      }
+      const events = body.events.filter(e => !(e.at === since && seen?.has(e.id)));
+      const next = events.length ? events.at(-1).at : body.now;
+      seen = new Set([...(next === since && seen ? seen : []), ...events.filter(e => e.at === next).map(e => e.id)]);
+      since = next;
+      // Shown before the cursor moves: a wait stopped in between shows an event twice rather than never.
+      for (const e of events) console.log(`${e.at}  ${e.kind === 'doc' ? `${e.by} saved a new version of "${e.place}"` : e.kind === 'reply' ? `${e.by} replied in "${e.place}": ${e.text}` : `${e.by} mentioned you in "${e.place}": ${e.text}`}  (read: ${e.read})`);
+      mkdirSync(values.dir, { recursive: true });
+      writeFileSync(seenFile, `${since}\n${[...seen].join(',')}\n`, { mode: 0o600 }); writeFileSync(cursorFile, `${since}\n`, { mode: 0o600 });
+      if (events.length) break;
       if (Date.now() >= until) { console.log(`Nothing new for you in ${minutes} minutes. Run wait again to keep listening.`); break; }
-      await sleep(every * 1000);
+      await nap(until);
     }
   } else if (command === 'recall') await call('recall', first ? { project: first } : {});
   else if (command === 'remember') {

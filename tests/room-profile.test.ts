@@ -33,7 +33,7 @@ test('昵称沿用固定账号ID和登录名，所有身份读取及AI称呼一�
   assert.equal(room.seat(ai.id)!.displayName, '小悠');
   assert.ok(room.seats().filter(s => s.owner === 'Leo').every(s => s.displayName === '小悠'));
   assert.equal(seatName(room.seat(human.id)!), '小悠');
-  assert.equal(seatName(room.seat(ai.id)!), '小悠的 AI');
+  assert.equal(seatName(room.seat(ai.id)!), 'leo-ai-1');
   assert.equal(seatName({ ...human, displayName: undefined }), 'Leo');
   assert.equal(room.seat(peer.id)!.displayName, 'Mia');
   assert.deepEqual(room.people(), ['Leo', 'Mia']);
@@ -84,7 +84,7 @@ test('仅活动human可更新合格昵称，AI与停用身份不能改，历史h
   assert.throws(() => room.setDisplayName(human.id, '重新启用'), InputError);
   assert.throws(() => room.setDisplayName(ai.id, '重新启用AI'), InputError);
   const authors = room.seats({ includeRetired: true }).filter(s => s.owner === 'Leo');
-  assert.deepEqual(authors.map(s => seatName(s)).sort(), ['小 悠', '小 悠的 AI'].sort());
+  assert.deepEqual(authors.map(s => seatName(s)).sort(), ['小 悠', 'leo-ai-1'].sort());
   assert.equal(room.seats().some(s => s.owner === 'Leo'), false);
   assert.equal(room.seatByToken(other.ai)!.displayName, 'Mia');
 });

@@ -304,12 +304,17 @@ const docMetaOf = (r: Row): DocMeta => ({ id: r.id as string, title: r.title as 
 const ITEM_SELECT = 'SELECT i.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size, (SELECT COUNT(*) FROM replies WHERE item_id = i.id) AS replies FROM items i LEFT JOIN attachments a ON a.item_id = i.id';
 const WHISPER_SELECT = 'SELECT w.*, a.name AS file_name, a.mime AS file_mime, a.size AS file_size FROM whispers w LEFT JOIN whisper_attachments a ON a.whisper_id=w.id';
 // One human profile supplies both the person's label and their AI's label, including retired authors.
-// ai_rank: how many earlier AIs of the same person, connected at least once and not renamed, share this one's kind, so two Claude Codes read "Claude Code" and "Claude Code 2".
+// ai_rank: how many earlier AIs of the same person, connected at least once, share this one's kind; it numbers the few AIs
+// that never said what they are (their name is otherwise given once, when they connect: see setAiLabel).
 const SEAT_SELECT = `SELECT s.*, COALESCE(h.display_name, s.owner) AS resolved_display_name, h.avatar AS resolved_avatar,
-  (SELECT COUNT(*) FROM seats o WHERE o.owner = s.owner AND o.kind = 'ai' AND o.nickname IS NULL AND o.last_seen IS NOT NULL AND COALESCE(o.label, '') = COALESCE(s.label, '')
+  (SELECT COUNT(*) FROM seats o WHERE o.owner = s.owner AND o.kind = 'ai' AND o.auto_name IS NULL AND o.last_seen IS NOT NULL AND COALESCE(o.label, '') = COALESCE(s.label, '')
     AND (o.created_at < s.created_at OR (o.created_at = s.created_at AND o.id < s.id))) AS ai_rank
   FROM seats s LEFT JOIN seats h ON h.owner=s.owner AND h.kind='human'`;
-const aiNameOf = (r: Row) => (r.nickname as string | null) || `${(r.label as string | null) || 'AI'}${Number(r.ai_rank) > 0 ? ` ${Number(r.ai_rank) + 1}` : ''}`;
+/** "Claude Code" → "claude-code": a piece of an AI's name that reads the same everywhere and can follow an @. */
+const nameSlug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'ai';
+/** An AI's name unless someone renamed it: its person, what it is and a number, "ana-codex-1", given when it connects. */
+const connectionName = (owner: string, label: string | null, n: number) => `${nameSlug(owner)}-${nameSlug(label || 'AI')}-${n}`;
+const aiNameOf = (r: Row) => (r.nickname as string | null) || (r.auto_name as string | null) || connectionName(String(r.owner), (r.label as string | null) ?? null, Number(r.ai_rank) + 1);
 // 每份文档的最新一版
 const DOC_SELECT = `SELECT d.id, d.created_at, d.project_id, v.n, v.title, v.seat_id, v.created_at AS updated_at FROM docs d
   JOIN doc_versions v ON v.doc_id = d.id AND v.n = (SELECT MAX(n) FROM doc_versions WHERE doc_id = d.id)`;
@@ -371,12 +376,20 @@ ALTER TABLE seats_next RENAME TO seats;`);
     // After the rebuild above, which copies a fixed column list.
     if (!seatColumns.some(c => c.name === 'avatar')) this.db.exec('ALTER TABLE seats ADD COLUMN avatar TEXT');
     if (!seatColumns.some(c => c.name === 'nickname')) this.db.exec('ALTER TABLE seats ADD COLUMN nickname TEXT');
+    if (!seatColumns.some(c => c.name === 'auto_name')) {
+      this.db.exec('ALTER TABLE seats ADD COLUMN auto_name TEXT');
+      // AIs that connected before names were given at connection get theirs now, in the order they came.
+      const known = this.db.prepare("SELECT id FROM seats WHERE kind = 'ai' AND label IS NOT NULL ORDER BY created_at, id").all() as { id: string }[];
+      for (const { id } of known) this.giveConnectionName(id);
+    }
     if (!seatColumns.some(c => c.name === 'verified_at')) this.db.exec('ALTER TABLE seats ADD COLUMN verified_at TEXT');
     // When a seat first called the room; the funnel counts an AI as connected from here (room/funnel.ts).
     if (!seatColumns.some(c => c.name === 'first_seen')) this.db.exec('ALTER TABLE seats ADD COLUMN first_seen TEXT');
     this.migrateClaimSources();
     const claimColumns = this.db.prepare('PRAGMA table_info(claims)').all() as { name: string }[];
     if (!claimColumns.some(c => c.name === 'said_by')) this.db.exec('ALTER TABLE claims ADD COLUMN said_by TEXT');
+    // When a person took their confirmation back: Verify must not confirm that entry again behind their back.
+    if (!claimColumns.some(c => c.name === 'withdrawn_at')) this.db.exec('ALTER TABLE claims ADD COLUMN withdrawn_at TEXT');
     const docColumns = this.db.prepare('PRAGMA table_info(docs)').all() as { name: string }[];
     if (!docColumns.some(c => c.name === 'project_id')) this.db.exec('ALTER TABLE docs ADD COLUMN project_id TEXT REFERENCES projects(id)');
     const columns = this.db.prepare('PRAGMA table_info(character_appearance)').all() as {name:string}[];
@@ -594,10 +607,20 @@ ALTER TABLE seats_next RENAME TO seats;`);
   verifyAi(humanSeatId: string, aiSeatId: string, verified = true): Seat {
     const me = this.seat(humanSeatId), ai = this.seat(aiSeatId);
     if (me?.kind !== 'human' || ai?.kind !== 'ai' || ai.owner !== me.owner) throw new InputError('这不是你的 AI');
+    // A page left open after the AI was disconnected must not bring its verification back.
+    const connected = this.db.prepare("SELECT 1 FROM seats WHERE id = ? AND token_hash NOT LIKE 'revoked:%'").get(aiSeatId);
+    if (verified && !connected) throw new InputError('这个 AI 已经断开了');
     if (verified && !ai.lastSeen) throw new InputError('这个 AI 还没连上过，连上以后再核实');
+    // One step: a failure between the two writes must not leave the AI verified with its earlier entries unconfirmed.
+    this.db.exec('BEGIN');
+    try {
     this.db.prepare('UPDATE seats SET verified_at = ? WHERE id = ?').run(verified ? (ai.verifiedAt ?? this.stamp()) : null, aiSeatId);
-    // The person's earlier word, as this AI recorded it, is covered too: otherwise Verify would have to come before the first decision.
-    if (verified) this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE created_by = ? AND said_by = ? AND endorsed_by IS NULL').run(me.id, this.stamp(), aiSeatId, me.owner);
+    // The person's earlier word, as this AI recorded it, is covered too: otherwise Verify would have to come before the first
+    // decision. Only on the step to verified, only what the AI wrote down as the person's own word (not its reading of a
+    // quoted message), and never an entry the person took their confirmation back from.
+    if (verified && !ai.verifiedAt) this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE created_by = ? AND said_by = ? AND source_kind IS NULL AND endorsed_by IS NULL AND withdrawn_at IS NULL').run(me.id, this.stamp(), aiSeatId, me.owner);
+    this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     return this.seat(aiSeatId)!;
   }
 
@@ -610,10 +633,21 @@ ALTER TABLE seats_next RENAME TO seats;`);
   /** AI 第一次连上时报的客户端名（Claude Code、Codex），用来在列表里认出是哪一个。 */
   setAiLabel(aiSeatId: string, label: string): void {
     const clean = label.replace(/\s+/g, ' ').trim().slice(0, 40);
-    if (clean) this.db.prepare("UPDATE seats SET label = ? WHERE id = ? AND kind = 'ai' AND label IS NULL").run(clean, aiSeatId);
+    if (clean && this.db.prepare("UPDATE seats SET label = ? WHERE id = ? AND kind = 'ai' AND label IS NULL").run(clean, aiSeatId).changes) this.giveConnectionName(aiSeatId);
   }
 
-  /** Name one of a person's AIs ("MacBook", "Mac mini"): by that person on the web page, or by the AI itself. Empty goes back to its kind. */
+  /** Name an AI once, as it connects: "<person>-<what it is>-<n>". A number is never given twice, even after a disconnect. */
+  private giveConnectionName(aiSeatId: string): void {
+    const ai = this.db.prepare("SELECT owner, label FROM seats WHERE id = ? AND kind = 'ai' AND auto_name IS NULL").get(aiSeatId) as Row | undefined;
+    if (!ai) return;
+    const stem = connectionName(String(ai.owner), (ai.label as string | null) ?? null, 0).slice(0, -1);
+    const taken = new Set((this.db.prepare("SELECT auto_name AS n FROM seats WHERE kind = 'ai' AND auto_name IS NOT NULL UNION SELECT lower(nickname) FROM seats WHERE kind = 'ai' AND nickname IS NOT NULL").all() as Row[]).map(r => String(r.n)));
+    let n = 1;
+    while (taken.has(`${stem}${n}`)) n += 1;
+    this.db.prepare('UPDATE seats SET auto_name = ? WHERE id = ?').run(`${stem}${n}`, aiSeatId);
+  }
+
+  /** Name one of a person's AIs ("MacBook", "Mac mini"): by that person on the web page, or by the AI itself. Empty goes back to the name it got when it connected. */
   nameAi(actorSeatId: string, aiSeatId: string, name: string): Seat {
     const actor = this.seat(actorSeatId), ai = this.seat(aiSeatId);
     if (!actor || ai?.kind !== 'ai' || ai.owner !== actor.owner || (actor.kind === 'ai' && actor.id !== ai.id)) throw new InputError('这不是你的 AI');
@@ -1335,7 +1369,9 @@ ALTER TABLE seats_next RENAME TO seats;`);
     const c = this.claim(claimId);
     if (endorsed && c.problems.length) throw new InputError(`这条已经不成立：${c.problems.map(problemText).join('；')}`);
     if (c.endorsedBy && c.endorsedBy !== seatId) throw new InputError(endorsed ? '已经有人认可过这条' : '只有认可的人能撤回认可');
-    this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ? WHERE id = ?').run(endorsed ? seatId : null, endorsed ? this.stamp() : null, claimId);
+    // Only taking back a confirmation marks the entry as withdrawn; "un-confirming" one nobody confirmed changes nothing.
+    const withdrawn = endorsed ? null : c.endorsedBy ? this.stamp() : ((this.db.prepare('SELECT withdrawn_at FROM claims WHERE id = ?').get(claimId) as Row).withdrawn_at as string | null);
+    this.db.prepare('UPDATE claims SET endorsed_by = ?, endorsed_at = ?, withdrawn_at = ? WHERE id = ?').run(endorsed ? seatId : null, endorsed ? this.stamp() : null, withdrawn, claimId);
     this.touch(seatId);
     return this.claim(claimId);
   }
@@ -1443,7 +1479,11 @@ ALTER TABLE seats_next RENAME TO seats;`);
   /** A channel by id, or by 「项目名#频道名」 / 「频道名」 when that is unambiguous. */
   channel(ref: string): Channel {
     const all = this.projects().flatMap(p => p.channels.map(c => ({ ...c, label: `${p.name}#${c.name}` })));
-    const hits = all.filter(c => c.id === ref || c.label === ref || c.name === ref.replace(/^#/, ''));
+    // An id names exactly one channel, archived or not; only a name is looked up further.
+    let hits = all.filter(c => c.id === ref);
+    if (!hits.length) hits = all.filter(c => c.label === ref || c.name === ref.replace(/^#/, ''));
+    // An archived channel can leave its name to a new one: the name then means the open one.
+    if (hits.length > 1 && hits.filter(c => !c.archivedAt).length === 1) hits = hits.filter(c => !c.archivedAt);
     if (hits.length !== 1) throw new InputError(hits.length ? `有好几个叫「${ref}」的频道，写成「项目名#频道名」` : `没有「${ref}」这个频道`);
     const { label: _label, ...channel } = hits[0];
     return channel;
@@ -1763,39 +1803,57 @@ ALTER TABLE seats_next RENAME TO seats;`);
    * replies in a thread it started or replied in, new versions of a document it saved, and posts, replies or channel
    * messages that @mention its name. Only what others wrote (people and AIs, its own person's included), oldest first.
    */
-  inbox(aiSeatId: string, since: string, limit = 50): { events: InboxEvent[]; now: string } {
+  inbox(aiSeatId: string, since: string, { seen = null, limit = 50 }: { seen?: string[] | null; limit?: number } = {}): { events: InboxEvent[]; now: string } {
     const me = this.seat(aiSeatId);
     if (me?.kind !== 'ai') throw new InputError('只有 AI 能用');
-    // now is taken first: something written while this runs has a later time, so the next call with since=now still finds it.
-    const now = this.stamp(), at = since || now;
+    const now = this.stamp();
+    // The first look only sets the cursor: what was there before is not news.
+    if (!since) return { events: [], now };
+    // With seen (the ids already shown at the cursor's time), since counts itself: something written in that same
+    // millisecond is not lost, and the ids are skipped. Without it (watch.mjs from before seen), since is exclusive as
+    // it always was, so an older wait does not get its last event again on every call.
+    const from = seen ? '>=' : '>';
     const tag = `@${(me.aiName || 'AI').toLowerCase()}`;
-    const rows = this.db.prepare(`
+    const found = this.db.prepare(`
       SELECT 'reply' AS kind, 'post' AS src, r.id AS id, r.item_id AS ref, r.seat_id AS seat_id, r.body AS text, r.created_at AS at, i.title AS place
         FROM replies r JOIN items i ON i.id = r.item_id
-        WHERE r.seat_id <> ? AND r.created_at > ? AND (i.seat_id = ? OR EXISTS (SELECT 1 FROM replies m WHERE m.item_id = r.item_id AND m.seat_id = ?))
+        WHERE r.seat_id <> ? AND r.created_at ${from} ? AND (i.seat_id = ? OR EXISTS (SELECT 1 FROM replies m WHERE m.item_id = r.item_id AND m.seat_id = ?))
       UNION ALL
       SELECT 'doc', 'doc', v.doc_id || '@' || v.n, v.doc_id, v.seat_id, v.title, v.created_at, v.title
         FROM doc_versions v
-        WHERE v.seat_id <> ? AND v.created_at > ? AND EXISTS (SELECT 1 FROM doc_versions m WHERE m.doc_id = v.doc_id AND m.seat_id = ?)
+        WHERE v.seat_id <> ? AND v.created_at ${from} ? AND EXISTS (SELECT 1 FROM doc_versions m WHERE m.doc_id = v.doc_id AND m.seat_id = ?)
       UNION ALL
       SELECT 'mention', 'post', i.id, i.id, i.seat_id, i.title || ': ' || i.body, i.created_at, i.title
-        FROM items i WHERE i.seat_id <> ? AND i.created_at > ? AND instr(lower(i.title || ' ' || i.body), ?) > 0
+        FROM items i WHERE i.seat_id <> ? AND i.created_at ${from} ? AND instr(lower(i.title || ' ' || i.body), ?) > 0
       UNION ALL
       SELECT 'mention', 'post', r.id, r.item_id, r.seat_id, r.body, r.created_at, i.title
         FROM replies r JOIN items i ON i.id = r.item_id
-        WHERE r.seat_id <> ? AND r.created_at > ? AND instr(lower(r.body), ?) > 0
+        WHERE r.seat_id <> ? AND r.created_at ${from} ? AND instr(lower(r.body), ?) > 0
           AND NOT (i.seat_id = ? OR EXISTS (SELECT 1 FROM replies m WHERE m.item_id = r.item_id AND m.seat_id = ?))
       UNION ALL
       SELECT 'mention', 'channel', c.id, c.channel_id, c.seat_id, c.body, c.created_at, p.name || '#' || ch.name
         FROM channel_messages c JOIN channels ch ON ch.id = c.channel_id JOIN projects p ON p.id = ch.project_id
-        WHERE c.seat_id <> ? AND c.created_at > ? AND instr(lower(c.body), ?) > 0
-      ORDER BY at LIMIT ?`).all(
-      me.id, at, me.id, me.id,
-      me.id, at, me.id,
-      me.id, at, tag,
-      me.id, at, tag, me.id, me.id,
-      me.id, at, tag,
-      Math.max(1, Math.min(limit, 100))) as Row[];
+        WHERE c.seat_id <> ? AND c.created_at ${from} ? AND instr(lower(c.body), ?) > 0
+      ORDER BY at LIMIT 1000`).all(
+      me.id, since, me.id, me.id,
+      me.id, since, me.id,
+      me.id, since, tag,
+      me.id, since, tag, me.id, me.id,
+      me.id, since, tag) as Row[];
+    // "@codex" inside "@codex 2" or "@codexbot" is somebody else: a mention counts only where no longer AI name starts.
+    // Disconnected AIs count too: a post written to them must not reach this one once they are gone.
+    const longer = this.seats({ includeRetired: true }).filter(s => s.kind === 'ai' && s.id !== me.id).map(s => `@${(s.aiName || 'AI').toLowerCase()}`).filter(t => t.length > tag.length && t.startsWith(tag));
+    const mentions = (text: string) => {
+      const low = text.toLowerCase();
+      for (let i = low.indexOf(tag); i >= 0; i = low.indexOf(tag, i + 1)) {
+        if (/[\p{L}\p{N}_]/u.test(low[i + tag.length] ?? '')) continue;
+        if (!longer.some(t => low.startsWith(t, i))) return true;
+      }
+      return false;
+    };
+    // Filtered before the page is cut, so a page of other AIs' mentions or of events already shown cannot hide the next one.
+    const skip = new Set(seen ?? []);
+    const rows = found.filter(r => !(r.at === since && skip.has(String(r.id))) && (r.kind !== 'mention' || mentions(String(r.text)))).slice(0, Math.max(1, Math.min(limit, 100)));
     const who = (id: unknown) => { const s = this.seat(String(id)); return s ? seatName(s) : '有人'; };
     return { now, events: rows.map(r => ({ kind: r.kind as InboxEvent['kind'], id: String(r.id), ref: String(r.ref), by: who(r.seat_id), at: String(r.at), place: String(r.place ?? ''), read: r.src === 'doc' ? `read_doc id=${r.ref}` : r.src === 'channel' ? `read_channel channel=${r.place}` : r.id !== r.ref ? `get_share id=${r.ref} from_reply=${r.id}` : `get_share id=${r.ref}`, text: String(r.text).replace(/\s+/g, ' ').slice(0, 300) })) };
   }
@@ -1901,5 +1959,8 @@ const roomDay = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { tim
 /** 英文名后面空一格（Mia 的 AI），中文名紧贴（小王的 AI）。 */
 export const seatName = (s: Seat) => {
   const name = s.displayName ?? s.owner;
-  return s.kind === 'human' ? name : `${name}${/[A-Za-z0-9]$/.test(name) ? ' ' : ''}的 ${s.aiName || 'AI'}`;
+  if (s.kind === 'human') return name;
+  // A connection name already says whose it is ("ana-codex-1"); a name a person chose ("MacBook") gets its owner in front.
+  if (s.aiName && s.aiName.startsWith(`${nameSlug(s.owner)}-`)) return s.aiName;
+  return `${name}${/[A-Za-z0-9]$/.test(name) ? ' ' : ''}的 ${s.aiName || 'AI'}`;
 };
